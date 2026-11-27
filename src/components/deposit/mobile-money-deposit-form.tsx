@@ -12,7 +12,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, ShieldCheck } from "lucide-react";
 
 const depositSchema = z.object({
-  amount: z.coerce.number().min(1, "Le montant doit être supérieur à 0."),
+  amount: z.coerce.number().positive("Le montant doit être supérieur à 0."),
+  currency: z.enum(['USD', 'CDF']),
   phoneNumber: z.string().min(9, "Le numéro de téléphone est requis."),
 });
 
@@ -31,6 +32,7 @@ export const MobileMoneyDepositForm = ({ user, country, operator, onSubmit, isSu
     resolver: zodResolver(depositSchema),
     defaultValues: {
       amount: undefined,
+      currency: 'USD',
       phoneNumber: user.phone?.slice(-9) || '',
     },
   });
@@ -50,10 +52,11 @@ export const MobileMoneyDepositForm = ({ user, country, operator, onSubmit, isSu
                   name="amount"
                   render={({ field }) => (
                   <FormItem>
-                      <FormLabel>{t('depositAmountLabel', 'Montant à déposer (USD)')}</FormLabel>
+                      <FormLabel>{country.code === 'CD' ? 'Montant à déposer' : t('depositAmountLabel', 'Montant à déposer (USD)')}</FormLabel>
                       <FormControl>
                           <Input 
-                              type="number" 
+                              type="number"
+                              step="any"
                               placeholder="0.00" 
                               {...field} 
                               value={field.value || ''} 
@@ -64,6 +67,25 @@ export const MobileMoneyDepositForm = ({ user, country, operator, onSubmit, isSu
                   </FormItem>
                   )}
               />
+
+              {country.code === 'CD' && (
+                  <FormField
+                      control={form.control}
+                      name="currency"
+                      render={({ field }) => (
+                          <FormItem>
+                              <FormLabel>Devise</FormLabel>
+                              <FormControl>
+                                  <select {...field} className="h-10 w-full rounded-md border bg-background px-3">
+                                      <option value="USD">USD</option>
+                                      <option value="CDF">CDF</option>
+                                  </select>
+                              </FormControl>
+                              <FormMessage />
+                          </FormItem>
+                      )}
+                  />
+              )}
 
               <FormField
                   control={form.control}
@@ -96,7 +118,7 @@ export const MobileMoneyDepositForm = ({ user, country, operator, onSubmit, isSu
           </Button>
 
           <p className="text-[10px] text-center text-muted-foreground uppercase tracking-widest">
-              Paiement sécurisé par la passerelle MaxiCash
+              Paiement Mobile Money CashPay
           </p>
         </form>
       </Form>

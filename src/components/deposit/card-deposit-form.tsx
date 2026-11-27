@@ -153,7 +153,6 @@ export const CardDepositForm = ({ user, onSubmit, isSubmitting }: { user: User |
             <div className="flex justify-center items-center gap-4 opacity-50 grayscale pt-2">
                 <Image src="/logos/visa.png" alt="Visa" width={40} height={15} />
                 <Image src="/logos/mc.png" alt="Mastercard" width={30} height={20} />
-                <Image src="/logos/maxicash.png" alt="MaxiCash" width={60} height={15} />
             </div>
           </form>
         </Form>

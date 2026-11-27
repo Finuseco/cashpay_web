@@ -1,6 +1,7 @@
 
 'use server';
 
+import { publicPaymentReference, publicPaymentMetadata } from '@/lib/payments/public-mobile-money';
 import { db } from '@/lib/db';
 import { handleDbError, saveBase64Image, getUserFromDb } from './helpers';
 import { generateReferenceCode, type TransactionTypeCode, formatUser, countryToCode } from '../utils';
@@ -18,7 +19,7 @@ import { queryTransactionStatus } from '@/services/mpesa';
 import fs from 'fs/promises';
 import path from 'path';
 
-const PAYOUT_SUSPENSE_WALLET_ID = 'CD0100000003';
+import { PAYOUT_SUSPENSE_WALLET_ID } from '@/lib/payments/payout-suspense';
 
 /**
  * Masque un identifiant de portefeuille au format souverain : CC AA **** XXXX
@@ -161,7 +162,8 @@ export async function createTransaction(args: CreateTransactionArgs): Promise<{ 
         }
 
         let transactionMetadata = { ...metadata };
-        const isPayout = typeCode.startsWith('WD_') || typeCode === 'INTL_SEND';
+        const isPayout = typeCode.startsWith('WD_') || typeCode === 'INTL_SEND' ||
+            (typeCode === 'WD' && metadata.channel === 'WONYA' && metadata.wonyaType === 'B2C');
         const isHsmLock = typeCode === 'HSM_LOCK' || typeCode === 'B2B_HSM_ISSUE';
         const isPayment = typeCode === 'PAYMENT' || typeCode === 'POS_SALE' || typeCode === 'SALE';
 
@@ -171,7 +173,13 @@ export async function createTransaction(args: CreateTransactionArgs): Promise<{ 
         // 1. Détermination de la devise de débit (Souveraine)
         const debitCurrency = sourceCurrency || currency;
         
-        const { rows: senderWalletRows } = await conn.query(`SELECT balances FROM wallets WHERE user_id = $1::integer ${lockClause}`, [user.id]);
+        const mobileMoneyWallet = metadata.channel === 'WONYA';
+        const walletFilter = mobileMoneyWallet ? ' AND id_wallet = $2::text' : '';
+        const walletParams = mobileMoneyWallet ? [user.id, user.id_wallet] : [user.id];
+        const { rows: senderWalletRows } = await conn.query(
+            `SELECT balances FROM wallets WHERE user_id = $1::integer${walletFilter} ${lockClause}`,
+            walletParams
+        );
         if (senderWalletRows.length === 0) throw new Error("Portefeuille de l'utilisateur non trouvé.");
         
         const senderBalances = typeof senderWalletRows[0].balances === 'string' 
@@ -243,10 +251,16 @@ export async function createTransaction(args: CreateTransactionArgs): Promise<{ 
             } else {
                 senderBalances[debitCurrency] = currentBalance - totalDebitAmount;
             }
-            await conn.query('UPDATE wallets SET balances = $1::jsonb WHERE user_id = $2::integer', [JSON.stringify(senderBalances), user.id]);
+            await conn.query(
+                `UPDATE wallets SET balances = $1::jsonb WHERE user_id = $2::integer${mobileMoneyWallet ? ' AND id_wallet = $3::text' : ''}`,
+                [JSON.stringify(senderBalances), ...walletParams]
+            );
             
             if (isPayout) {
                 const { rows: suspenseWalletRows } = await conn.query('SELECT balances FROM wallets WHERE id_wallet = $1::text FOR UPDATE', [PAYOUT_SUSPENSE_WALLET_ID]);
+                if (transactionMetadata.channel === 'WONYA' && suspenseWalletRows.length !== 1) {
+                    throw new Error('Portefeuille de cantonnement introuvable.');
+                }
                 if (suspenseWalletRows.length > 0) {
                     const suspenseBalances = typeof suspenseWalletRows[0].balances === 'string' ? JSON.parse(suspenseWalletRows[0].balances) : (suspenseWalletRows[0].balances || {});
                     suspenseBalances[debitCurrency] = Number(suspenseBalances[debitCurrency] || 0) + totalDebitAmount;
@@ -420,9 +434,9 @@ export async function getUserTransactions(userId: number, limit: number = 20, da
                 amount: parseFloat(row.amount).toFixed(2),
                 currency: row.currency,
                 fee: parseFloat(row.fee || 0),
-                reference: row.reference_code,
+                reference: publicPaymentReference(row.reference_code),
                 metadata: { 
-                    ...row.metadata, 
+                    ...publicPaymentMetadata(row.metadata),
                     senderName: (isHsmCreation || isHsmRecovery) ? "Utilisateur CashPay" : row.sender_name, 
                     receiverName: (isHsmCreation || isHsmRecovery) ? "Utilisateur CashPay" : row.receiver_name, 
                     senderPhoto: (isHsmCreation || isHsmRecovery) ? null : row.sender_photo, 

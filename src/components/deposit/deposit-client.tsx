@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
@@ -26,7 +26,9 @@ export function DepositClient({ user }: DepositClientProps) {
   const [selectedMethod, setSelectedMethod] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
   const [transactionRef, setTransactionRef] = useState<string | null>(null);
-  const [status, setStatus] = useState<'pending' | 'success' | 'failed' | null>(null);
+  const [status, setStatus] = useState<'pending' | null>(null);
+  const inFlight = useRef(false);
+  const pendingAttempt = useRef<{ key: string; id: string } | null>(null);
 
   // Filtrage local immédiat sans appel serveur
   const filteredCountries = africanCountries.filter(c =>
@@ -34,6 +36,8 @@ export function DepositClient({ user }: DepositClientProps) {
   );
 
   const handleFormSubmit = async (data: any) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setIsLoading(true);
     try {
       let result;
@@ -42,13 +46,19 @@ export function DepositClient({ user }: DepositClientProps) {
         result = await initiateCardDeposit({ ...data, user });
       } else {
         const [countryCode, operator] = selectedMethod.split(':');
+        const key = JSON.stringify([selectedMethod, data.amount, data.currency, data.phoneNumber]);
+        if (countryCode === 'CD' && pendingAttempt.current?.key !== key) {
+          pendingAttempt.current = { key, id: crypto.randomUUID() };
+        }
         result = await initiateDeposit({
           ...data,
           user,
           countryCode,
           operator,
+          requestId: countryCode === 'CD' ? pendingAttempt.current?.id : undefined,
           paymentMethod: operator
         });
+        if (countryCode === 'CD') pendingAttempt.current = null;
       }
 
       if (result.success && result.transactionId) {
@@ -60,6 +70,7 @@ export function DepositClient({ user }: DepositClientProps) {
     } catch (error: any) {
       toast({ title: t('error'), description: error.message, variant: 'destructive' });
     } finally {
+      inFlight.current = false;
       setIsLoading(false);
     }
   };
@@ -163,7 +174,6 @@ export function DepositClient({ user }: DepositClientProps) {
 
       <DepositStatusDialog
         open={!!status}
-        status={status === 'pending' ? 'pending_confirmation' : (status as any)}
         reference={transactionRef}
         instructions={null}
         onClose={() => { setStatus(null); setTransactionRef(null); }}

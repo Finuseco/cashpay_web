@@ -1,16 +1,17 @@
+import { isMobileMoneyReference } from '@/lib/payments/public-mobile-money';
 
 'use server';
 
-import { db } from '@/lib/db';
-import { handleDbError } from './helpers';
+import { getAuthenticatedUser } from './user.actions';
+import { getWonyaTransactionStatus, startWonyaPayment, type WonyaResult } from '@/lib/payments/wonya';
 import { v4 as uuidv4 } from 'uuid';
 
 /**
- * @fileoverview Actions serveur pour l'approvisionnement (Dépôt) via la passerelle MaxiCash.
+ * @fileoverview Actions serveur pour l’approvisionnement du portefeuille.
  */
 
 /**
- * Initie un dépôt Mobile Money via MaxiCash.
+ * Initie un dépôt Mobile Money. Wonya Code traite les numéros RDC.
  */
 export async function initiateDeposit(data: {
     amount: number;
@@ -19,7 +20,24 @@ export async function initiateDeposit(data: {
     operator: string;
     phoneNumber: string;
     paymentMethod: string;
-}) {
+    currency?: string;
+    requestId?: string;
+}): Promise<WonyaResult> {
+    if (data.countryCode === 'CD') {
+        const user = await getAuthenticatedUser();
+        if (!user) return { success: false, error: 'Utilisateur non authentifié.' };
+        return startWonyaPayment({
+            user,
+            type: 'C2B',
+            typeCode: 'DP',
+            amount: data.amount,
+            currency: data.currency || 'USD',
+            phoneNumber: data.phoneNumber,
+            operator: data.operator,
+            requestId: data.requestId,
+        });
+    }
+
     console.log(`[MaxiCash] Initiation dépôt Mobile Money:`, data);
     
     // Identifiant unique souverain
@@ -70,7 +88,7 @@ export async function initiateCardDeposit(data: {
     return {
         success: true,
         transactionId,
-        message: "Redirection vers le portail sécurisé carte MaxiCash..."
+        message: "Ouverture du paiement par carte…"
     };
 }
 
@@ -85,14 +103,20 @@ export async function initiatePaypalDeposit(data: { amount: number, user: any })
     return { 
         success: true, 
         transactionId, 
-        message: "Ouverture de la passerelle PayPal via MaxiCash..." 
+        message: "Ouverture du paiement PayPal…"
     };
 }
 
 /**
- * Vérifie le statut d'une transaction auprès de MaxiCash.
+ * Vérifie le statut d’un dépôt.
  */
 export async function checkDepositStatus(reference: string): Promise<{ success: boolean; status: string; message?: string }> {
+    if (isMobileMoneyReference(reference) && reference.includes('-C2B-')) {
+        const user = await getAuthenticatedUser();
+        const result = user && await getWonyaTransactionStatus(user.id, reference);
+        return result || { success: false, status: 'Failed', message: 'Dépôt introuvable.' };
+    }
+
     // Appel à l'API de vérification MaxiCash
     // GET /merchant/status?ref=${reference}
     console.log(`[MaxiCash] Vérification statut pour : ${reference}`);

@@ -55,13 +55,13 @@ export async function POST(request: NextRequest) {
             if (eventType === 'PAYMENT.PAYOUTS-ITEM.SUCCEEDED') {
                 const reference = resource.payout_item.sender_item_id;
                 // Le montant est déjà dans le portefeuille de séquestre, on marque simplement comme terminé.
-                await connection.query("UPDATE transactions SET status = 'Completed' WHERE reference_code = $1", [reference]);
+                await connection.query("UPDATE transactions SET status = 'Completed' WHERE reference_code = $1 AND (metadata->>'channel') IS DISTINCT FROM 'WONYA'", [reference]);
             }
 
             // --- CAS 4 : ÉCHEC DE RETRAIT (REMBOURSEMENT AUTOMATIQUE VIA REVERSAL) ---
             if (eventType === 'PAYMENT.PAYOUTS-ITEM.FAILED' || eventType === 'PAYMENT.PAYOUTS-ITEM.BLOCKED') {
                 const reference = resource.payout_item.sender_item_id;
-                const { rows: txRows } = await connection.query("SELECT id FROM transactions WHERE reference_code = $1", [reference]);
+                const { rows: txRows } = await connection.query("SELECT id FROM transactions WHERE reference_code = $1 AND (metadata->>'channel') IS DISTINCT FROM 'WONYA'", [reference]);
                 
                 if (txRows.length > 0) {
                     await reverseTransaction(txRows[0].id, `Échec PayPal: ${resource.errors?.[0]?.message || 'Blocked'}`);

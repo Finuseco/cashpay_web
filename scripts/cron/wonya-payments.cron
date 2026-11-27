@@ -1,0 +1,2 @@
+# Configure CASH_PAY_APP_URL and INTERNAL_JOB_SECRET in /etc/cashpay-wonya-job.env.
+* * * * * /var/www/cashpay-all/wallet/scripts/cron/wonya-payments.sh >> /var/log/cashpay-wonya-payments.log 2>&1

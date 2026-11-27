@@ -1,3 +1,4 @@
+import { publicPaymentReference, publicPaymentMetadata } from '@/lib/payments/public-mobile-money';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -193,7 +194,7 @@ export async function GET(request: NextRequest) {
             'incoming'
         ) {
             conditions.push(
-                't.receiver_id = $1'
+                "(t.receiver_id = $1 OR (t.sender_id = $1 AND t.metadata->>'channel' = 'WONYA' AND t.metadata->>'wonyaType' = 'C2B'))"
             );
         }
 
@@ -202,7 +203,7 @@ export async function GET(request: NextRequest) {
             'outgoing'
         ) {
             conditions.push(
-                't.sender_id = $1'
+                "(t.sender_id = $1 AND NOT COALESCE(t.metadata->>'channel' = 'WONYA' AND t.metadata->>'wonyaType' = 'C2B', false))"
             );
         }
 
@@ -280,6 +281,9 @@ export async function GET(request: NextRequest) {
                             transaction.sender_id
                         ) === userId;
 
+                    const mobileCollection = transaction.metadata?.channel === 'WONYA' &&
+                        transaction.metadata?.wonyaType === 'C2B';
+
                     const hasOtherUser =
                         isSender
                             ? Boolean(
@@ -324,7 +328,7 @@ export async function GET(request: NextRequest) {
                             transaction.id,
 
                         reference:
-                            transaction.reference_code,
+                            publicPaymentReference(transaction.reference_code),
 
                         type:
                             transaction.type_code,
@@ -333,7 +337,7 @@ export async function GET(request: NextRequest) {
                             transaction.status,
 
                         direction:
-                            isSender
+                            isSender && !mobileCollection
                                 ? 'outgoing'
                                 : 'incoming',
 
@@ -393,7 +397,7 @@ export async function GET(request: NextRequest) {
                         },
 
                         metadata:
-                            transaction.metadata,
+                            publicPaymentMetadata(transaction.metadata),
 
                         createdAt:
                             transaction.created_at,

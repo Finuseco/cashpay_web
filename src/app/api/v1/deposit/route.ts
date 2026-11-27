@@ -1,8 +1,13 @@
+import { isRdc } from '@/lib/payments/rdc';
+import { isMobileMoneyReference } from '@/lib/payments/public-mobile-money';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { createTransaction } from '@/lib/actions/transaction.actions';
 import { initiateDeposit } from '@/lib/actions/deposit.actions';
+import { countryToCode } from '@/lib/utils';
+import { getWonyaTransactionStatus, startWonyaPayment } from '@/lib/payments/wonya';
+import { congoleseMobileNumber } from '@/services/wonya';
 
 const OPERATORS = new Set([
     'mpesa',
@@ -46,7 +51,7 @@ export async function POST(request: NextRequest) {
             .trim()
             .toUpperCase();
 
-        const phoneNumber = String(body.phoneNumber || body.phone_number || '')
+        const phoneNumber = String(body.phoneNumber || body.phone_number || body.phone || '')
             .trim();
 
         if (method !== 'mobile_money') {
@@ -60,7 +65,12 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        if (!OPERATORS.has(operator)) {
+        const selectedCountry = String(body.countryCode || body.country_code || body.country || '');
+        const country = selectedCountry || countryToCode(user.country) || user.country;
+        const routeRdc = isRdc(country) || /^(?:\+243|00243|243)/.test(phoneNumber) ||
+            (!country && congoleseMobileNumber(phoneNumber));
+
+        if (!routeRdc && !OPERATORS.has(operator)) {
             return NextResponse.json(
                 {
                     success: false,
@@ -108,6 +118,23 @@ export async function POST(request: NextRequest) {
                     error: 'Numéro Mobile Money obligatoire.',
                 },
                 { status: 400 }
+            );
+        }
+
+        if (routeRdc) {
+            const result = await startWonyaPayment({
+                user,
+                type: 'C2B',
+                typeCode: 'DP',
+                amount,
+                currency,
+                phoneNumber,
+                operator,
+                requestId: request.headers.get('Idempotency-Key') ?? undefined,
+            });
+            return NextResponse.json(
+                { ...result, status: result.status || 'Failed', operator },
+                { status: result.success ? 200 : 400 }
             );
         }
 
@@ -180,7 +207,7 @@ export async function POST(request: NextRequest) {
                     success: false,
                     status: 'Failed',
                     reference,
-                    error: maxiCash.message || 'Échec de l’initiation MaxiCash.',
+                    error: 'Échec de l’initiation Mobile Money.',
                 },
                 { status: 400 }
             );
@@ -268,7 +295,6 @@ export async function POST(request: NextRequest) {
                             currency: transaction.currency,
                             operator,
                             error:
-                                transaction.metadata?.failure_reason ||
                                 'Le paiement Mobile Money a échoué.',
                         },
                         { status: 400 }
@@ -290,7 +316,7 @@ export async function POST(request: NextRequest) {
             amount,
             currency,
             operator,
-            message: 'Demande envoyée. En attente de la confirmation MaxiCash.',
+            message: 'Demande envoyée. En attente de la confirmation Mobile Money.',
         });
     } catch (error: any) {
         console.error('[Deposit API] Error:', error);
@@ -304,4 +330,19 @@ export async function POST(request: NextRequest) {
             { status: 500 }
         );
     }
+}
+
+export async function GET(request: NextRequest) {
+    const user = await getAuthenticatedUser();
+    if (!user) return NextResponse.json({ error: 'Utilisateur non authentifié.' }, { status: 401 });
+
+    const reference = request.nextUrl.searchParams.get('reference');
+    if (!reference || !isMobileMoneyReference(reference) || !reference.includes('-C2B-')) {
+        return NextResponse.json({ error: 'Référence de dépôt invalide.' }, { status: 400 });
+    }
+
+    const result = await getWonyaTransactionStatus(user.id, reference);
+    return result
+        ? NextResponse.json(result)
+        : NextResponse.json({ error: 'Dépôt introuvable.' }, { status: 404 });
 }

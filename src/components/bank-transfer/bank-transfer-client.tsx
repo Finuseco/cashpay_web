@@ -8,10 +8,7 @@ import { CashToBankForm } from './cash-to-bank-form';
 import type { User, Currency, Country } from '@/lib/types';
 import { Landmark, Smartphone, Banknote, ArrowLeft, ShieldCheck, Loader2, Bitcoin, Building } from 'lucide-react';
 import { CashToWallet131Form } from './wallet131-transfer-forms';
-import { AirtelTransferForm } from './airtel-transfer-form';
 import { AtmWithdrawalForm } from './atm-withdrawal-form';
-import { MpesaTransferForm } from "./mpesa-transfer-form";
-import { MtnTransferForm } from "./mtn-transfer-form";
 import { CryptoTransferForm } from "./crypto-transfer-form"; 
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "../ui/button";
@@ -25,12 +22,13 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "../ui/input-otp";
 import { Separator } from "../ui/separator";
 import { useAlertDialog } from "@/hooks/use-alert-dialog";
-import { processAirtelRemittance, processMpesaPayout, processMtnPayout } from "@/lib/actions/bank.actions";
+import { processRdcMobilePayout } from "@/lib/actions/bank.actions";
+import { MobileMoneyPayoutForm } from './mobile-money-payout-form';
 import Image from "next/image";
 import { EcobankTransferForm } from "./ecobank-transfer-form";
 import { UbaTransferForm } from './uba-transfer-form';
 
-type ServiceOption = 'standard_bank' | 'atm' | 'airtel' | 'mpesa' | 'mtn' | 'wallet131' | 'crypto' | 'ecobank' | 'uba';
+type ServiceOption = 'standard_bank' | 'atm' | 'mobile_money_rdc' | 'wallet131' | 'crypto' | 'ecobank' | 'uba';
 
 export interface PayoutDetails {
     amount: number;
@@ -118,69 +116,55 @@ export function BankTransferClient({ user, currencies, countries }: { user: User
     const { openAlert } = useAlertDialog();
     const [selectedBank, setSelectedBank] = useState<string | null>(null);
 
-    const processPayment = async (details: PayoutDetails & { pin: string }) => {
-        if (!user) return;
-        setIsProcessing(true);
-        
-        let result;
-        if(details.provider === 'airtel') {
-            result = await processAirtelRemittance({ 
-                user, 
-                amount: details.amount,
-                currency: details.currency as 'USD' | 'CDF',
-                recipientPhone: details.recipientIdentifier,
-                recipientName: details.recipientName,
-                pin: details.pin,
-                fee: details.fee,
-            });
-        } else if (details.provider === 'mpesa') {
-             result = await processMpesaPayout({ 
-                user, 
-                amount: details.amount,
-                currency: details.currency as 'USD' | 'CDF',
-                recipientPhone: details.recipientIdentifier,
-                recipientName: details.recipientName,
-                reference: `MPESA_${Date.now()}`,
-                pin: details.pin,
-                fee: details.fee,
-            });
-        } else if (details.provider === 'mtn') {
-            result = await processMtnPayout({
-                user,
-                amount: details.amount,
-                currency: details.currency as 'USD' | 'CDF',
-                recipientPhone: details.recipientIdentifier,
-                recipientName: details.recipientName,
-                reference: `MTN_${Date.now()}`,
-                pin: details.pin,
-                fee: details.fee,
-            });
-        }
+    const inFlight = React.useRef(false);
+    const pendingAttempt = React.useRef<{ key: string; id: string } | null>(null);
 
-        if (result?.success) {
+    const processPayment = async (details: Parameters<typeof processRdcMobilePayout>[0]) => {
+        if (!user || inFlight.current) return;
+        inFlight.current = true;
+        setIsProcessing(true);
+
+        const key = JSON.stringify([details.amount, details.currency, details.recipientPhone]);
+        try {
+            const attempt = pendingAttempt.current?.key === key
+                ? pendingAttempt.current
+                : { key, id: crypto.randomUUID() };
+            pendingAttempt.current = attempt;
+            const result = await processRdcMobilePayout({ ...details, requestId: attempt.id });
+            pendingAttempt.current = null;
+
+            if (result.success) {
+                openAlert({
+                    title: result.status === 'Pending' ? "Transfert en attente" : "Transfert réussi",
+                    description: result.status === 'Pending'
+                        ? `Suivez le transfert dans vos transactions. Référence : ${result.reference}.`
+                        : `Votre transfert de ${details.amount} ${details.currency} est confirmé.`,
+                    variant: "success",
+                });
+                setSelectedService(null);
+            } else {
+                openAlert({
+                    title: "Échec du transfert",
+                    description: result.error || "Une erreur inconnue est survenue.",
+                    variant: "error",
+                });
+            }
+        } catch {
             openAlert({
-                title: "Transfert Réussi",
-                description: `Votre transfert de ${details.amount} ${details.currency} a été initié avec succès.`,
-                variant: "success",
+                title: "Statut du transfert indisponible",
+                description: "Réessayez avec les mêmes informations pour retrouver votre demande.",
+                variant: "error",
             });
-            setSelectedService(null);
-        } else {
-             openAlert({
-                title: "Échec du Transfert",
-                description: result?.error || "Une erreur inconnue est survenue.",
-                variant: "error"
-             });
+        } finally {
+            inFlight.current = false;
+            setIsProcessing(false);
         }
-        
-        setIsProcessing(false);
-    }
-    
+    };
+
     const services: Service[] = [
         { id: 'standard_bank', title: 'Virement Bancaire', description: 'Transférez vers un compte bancaire local.', icon: Landmark, component: <div /> },
         { id: 'atm', title: 'Retrait GAB', description: 'Générez un code pour un retrait sans carte.', icon: Banknote, component: <AtmWithdrawalForm user={user} currencies={currencies} /> },
-        { id: 'airtel', title: 'Airtel Money', description: 'Envoyez directement vers un portefeuille Airtel.', icon: Smartphone, component: <AirtelTransferForm user={user} currencies={currencies} onProceed={processPayment} /> },
-        { id: 'mpesa', title: 'M-Pesa', description: 'Envoyez directement vers un portefeuille M-Pesa.', icon: Smartphone, component: <MpesaTransferForm user={user} currencies={currencies} onProceed={processPayment} /> },
-        { id: 'mtn', title: 'MTN MoMo', description: 'Envoyez directement vers un portefeuille MTN.', icon: Smartphone, component: <MtnTransferForm user={user} currencies={currencies} onProceed={processPayment} /> },
+        { id: 'mobile_money_rdc', title: 'Mobile Money RDC', description: 'Décaissez vers un numéro mobile RDC.', icon: Smartphone, component: <MobileMoneyPayoutForm user={user} currencies={currencies} pending={isProcessing} onSubmit={processPayment} /> },
         { id: 'ecobank', title: 'Ecobank', description: 'Retrait GAB Xpress Cash ou virement.', icon: Landmark, component: <EcobankTransferForm user={user} currencies={currencies} countries={countries} /> },
         { id: 'uba', title: 'UBA', description: 'Virement vers un compte UBA.', icon: Landmark, component: <UbaTransferForm user={user} currencies={currencies} /> },
         { id: 'wallet131', title: 'Wallet 131', description: 'Transférez des fonds vers la Russie.', icon: Landmark, component: <CashToWallet131Form user={user} currencies={currencies} /> },

@@ -93,8 +93,7 @@ export async function POST(request: Request) {
                     status: "Failed",
                     reference,
                     error:
-                        maxiCash.message ||
-                        "Impossible de créer le paiement MaxiCash.",
+                        "Impossible de créer le paiement.",
                 },
                 { status: 502 }
             );

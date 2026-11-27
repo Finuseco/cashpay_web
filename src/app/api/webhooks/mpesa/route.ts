@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ResultCode: 0, ResultDesc: 'Accepted' });
     }
     
-    const { rows: transRows } = await db.query('SELECT id, sender_id, amount, currency FROM transactions WHERE reference_code = $1 AND status = \'Pending\'', [accountReference]);
+    const { rows: transRows } = await db.query('SELECT id, sender_id, amount, currency FROM transactions WHERE reference_code = $1 AND (metadata->>\'channel\') IS DISTINCT FROM \'WONYA\' AND status = \'Pending\'', [accountReference]);
 
     if (transRows.length === 0) {
         console.warn(`[M-Pesa Webhook] Pending transaction with reference ${accountReference} not found.`);

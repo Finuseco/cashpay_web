@@ -37,6 +37,7 @@ export async function POST(request: NextRequest) {
              FROM transactions
              WHERE reference_code = $1
                AND status = 'Pending'
+               AND (metadata->>'channel') IS DISTINCT FROM 'WONYA'
              FOR UPDATE`,
             [reference]
         );

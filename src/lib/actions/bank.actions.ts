@@ -1,90 +1,65 @@
-
 'use server';
 
-import { db } from '@/lib/db';
-import { handleDbError } from './helpers';
-import type { User } from '@/lib/types';
-import { createTransaction } from './transaction.actions';
-import { processMaxiCashPayout } from '@/services/maxicash';
-import { generateReferenceCode, countryToCode } from '../utils';
+import { countryToCode, type TransactionTypeCode } from '../utils';
+import { getAuthenticatedUser, verifyUserPin } from './user.actions';
+import { startWonyaPayment, type WonyaResult } from '@/lib/payments/wonya';
 
-/**
- * Traite un retrait Mobile Money (Payout) via le réseau souverain.
- * Débite le portefeuille de l'utilisateur et effectue le virement mobile.
- */
-async function processMobilePayout(args: {
-    user: User,
-    amount: number,
-    currency: string,
-    recipientPhone: string,
-    recipientName: string,
-    operator: string,
-    pin: string,
-    fee: number
-}) {
-    const { user, amount, currency, recipientPhone, recipientName, operator, pin, fee } = args;
-    const connection = await db.getConnection();
+const wonyaWithdrawalTypes = {
+    mobile_money_rdc: 'WD',
+    airtel: 'WD_AIRTEL_MONEY',
+    mpesa: 'WD_MPESA',
+    mtn: 'WD_MTN_MOMO',
+} satisfies Record<string, TransactionTypeCode>;
 
-    try {
-        await connection.query('BEGIN');
+type MobilePayoutArgs = {
+    amount: number;
+    currency: string;
+    recipientPhone: string;
+    pin: string;
+    requestId?: string;
+};
 
-        const reference = generateReferenceCode(`WD_${operator.toUpperCase()}`);
-        const code = countryToCode(user.country);
+async function processMobilePayout(
+    { amount, currency, recipientPhone, pin, requestId }: MobilePayoutArgs,
+    operator: keyof typeof wonyaWithdrawalTypes
+): Promise<WonyaResult> {
+    const user = await getAuthenticatedUser();
+    if (!user) return { success: false, error: 'Utilisateur non authentifié.' };
+    if (typeof pin !== 'string' || !/^\d{4}$/.test(pin)) return { success: false, error: 'Code PIN invalide.' };
+    const verification = await verifyUserPin(user.id, pin);
+    if (!verification.success) return { success: false, error: verification.error };
 
-        // 1. DÉBIT SOUVERAIN (Garantie de solvabilité)
-        const tx = await createTransaction({
-            user,
-            typeCode: `WD_${operator.toUpperCase()}`,
-            amount,
-            currency,
-            description: `Retrait vers compte ${operator.toUpperCase()} (${recipientPhone})`,
-            metadata: { recipientPhone, operator, fee_applied: fee },
-            status: 'Pending',
-            referenceCode: reference,
-            connection
-        });
-
-        if (!tx.success) throw new Error(tx.error || "Échec du prélèvement des fonds.");
-
-        // 2. APPEL API RÉSEAU (MAXICASH PAYOUT)
-        const result = await processMaxiCashPayout({
-            amount,
-            currency,
-            recipientPhone,
-            operator,
-            countryCode: code || 'CD',
-            reference,
-            beneficiaryName: recipientName,
-            user
-        });
-
-        if (result.success) {
-            // Mise à jour finale du statut
-            await connection.query("UPDATE transactions SET status = 'Completed' WHERE id = $1", [tx.transactionId]);
-            await connection.query('COMMIT');
-            return { success: true, transactionId: result.data?.transactionId };
-        } else {
-            throw new Error(result.message || "Le réseau mobile a rejeté le virement.");
-        }
-
-    } catch (error: any) {
-        if (connection) await connection.query('ROLLBACK');
-        return { success: false, error: error.message };
-    } finally {
-        if (connection) connection.release();
+    const code = countryToCode(user.country);
+    if (code && code !== 'CD' && !/^(?:\+243|00243|243)/.test(recipientPhone)) {
+        return { success: false, error: 'Pour le moment, le retrait Mobile Money est disponible en RDC.' };
     }
+
+    return startWonyaPayment({
+        user,
+        type: 'B2C',
+        typeCode: wonyaWithdrawalTypes[operator],
+        amount,
+        currency,
+        phoneNumber: recipientPhone,
+        operator,
+        requestId,
+    });
 }
 
-export async function processAirtelRemittance(args: any) {
-    return processMobilePayout({ ...args, operator: 'airtel' });
+export async function processRdcMobilePayout(args: MobilePayoutArgs) {
+    return processMobilePayout(args, 'mobile_money_rdc');
 }
 
-export async function processMpesaPayout(args: any) {
-    return processMobilePayout({ ...args, operator: 'mpesa' });
+export async function processAirtelRemittance(args: MobilePayoutArgs) {
+    return processMobilePayout(args, 'airtel');
 }
 
-export async function processMtnPayout(args: any) {
-    return processMobilePayout({ ...args, operator: 'mtn' });
+export async function processMpesaPayout(args: MobilePayoutArgs) {
+    return processMobilePayout(args, 'mpesa');
+}
+
+export async function processMtnPayout(args: MobilePayoutArgs) {
+    return processMobilePayout(args, 'mtn');
 }
 
 // Les autres fonctions bank restent identiques ou en attente d'implémentation spécifique

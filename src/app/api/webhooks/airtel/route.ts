@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
         await connection.query('BEGIN');
 
         const { rows: transRows } = await connection.query(
-            'SELECT id, status, type_code FROM transactions WHERE reference_code = $1 FOR UPDATE', 
+            'SELECT id, status, type_code FROM transactions WHERE reference_code = $1 AND (metadata->>\'channel\') IS DISTINCT FROM \'WONYA\' FOR UPDATE',
             [transactionId]
         );
 

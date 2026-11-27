@@ -1,3 +1,8 @@
+import { getWonyaTransactionStatus, startWonyaPayment } from '@/lib/payments/wonya';
+import { isMobileMoneyReference } from '@/lib/payments/public-mobile-money';
+import { MOBILE_MONEY_PAYOUT_MINIMUM } from '@/lib/payments/mobile-money-limits';
+import { isRdc } from '@/lib/payments/rdc';
+import { verifyUserPin } from '@/lib/actions/user.actions';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -29,6 +34,11 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
+    const reference = searchParams.get('reference');
+    if (reference && isMobileMoneyReference(reference) && reference.includes('-B2C-')) {
+      const result = await getWonyaTransactionStatus(user.id, reference);
+      return result ? json(result) : json({ success: false, error: 'Retrait introuvable.' }, 404);
+    }
     const method = String(searchParams.get('method') || '').toLowerCase();
     const amount = Number(searchParams.get('amount'));
     const currency = String(searchParams.get('currency') || '').toUpperCase();
@@ -48,7 +58,11 @@ export async function GET(request: NextRequest) {
         searchParams.get('operator') || ''
       ).toUpperCase();
 
-      typeCode = MOBILE_MONEY_TYPES[operator];
+      const rdc = isRdc(searchParams.get('countryCode') || searchParams.get('country') || user.country);
+      if (rdc && (currency !== 'USD' && currency !== 'CDF' || amount < MOBILE_MONEY_PAYOUT_MINIMUM[currency])) {
+        return json({ success: false, error: 'Devise ou montant de retrait invalide.' }, 400);
+      }
+      typeCode = rdc ? 'WD' : MOBILE_MONEY_TYPES[operator];
 
       if (!typeCode) {
         return json(
@@ -148,12 +162,24 @@ export async function POST(request: NextRequest) {
     }
 
     if (method === 'mobile_money') {
-      const country = String(body.country || '').trim();
+      const country = String(body.countryCode || body.country_code || body.country || user.country || '').trim();
       const operator = String(body.operator || '').trim();
-      const phone = String(body.phone || '').trim();
+      const phone = String(body.phone || body.phoneNumber || body.recipientPhone || '').trim();
       const reference = String(
         body.reference || `MM-${Date.now()}`
       ).trim();
+
+      if (isRdc(country) || /^(?:\+243|00243|243)/.test(phone)) {
+        if (!/^\d{4}$/.test(pin) || !(await verifyUserPin(user.id, pin)).success) {
+          return json({ success: false, error: 'Code PIN incorrect.' }, 401);
+        }
+        const result = await startWonyaPayment({
+          user, type: 'B2C', typeCode: 'WD', amount, currency,
+          phoneNumber: phone, operator: operator || 'mobile_money_rdc',
+          requestId: request.headers.get('Idempotency-Key') ?? (body.reference ? reference : undefined),
+        });
+        return json(result, result.success ? 200 : 400);
+      }
 
       if (!country || !operator || !phone) {
         return json(

@@ -97,7 +97,6 @@ export async function POST(request: Request) {
                     status: "Failed",
                     reference,
                     error:
-                        maxiCash.message ||
                         "Impossible de créer le paiement PayPal.",
                 },
                 { status: 502 }
