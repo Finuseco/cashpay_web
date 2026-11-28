@@ -1,7 +1,7 @@
 
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, XCircle, Loader2, Info } from 'lucide-react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
@@ -14,6 +14,7 @@ type PaymentStatus = 'pending_confirmation' | 'success' | 'failed';
 
 interface DepositStatusDialogProps {
     open: boolean;
+    autoFollow?: boolean;
     reference: string | null;
     instructions: string | null;
     onClose: () => void;
@@ -41,11 +42,40 @@ const AnimatedCircles = () => (
     </div>
 );
 
-export function DepositStatusDialog({ open, reference, instructions, onClose, onSuccess, checkStatusAction }: DepositStatusDialogProps) {
+export function DepositStatusDialog({ open, autoFollow, reference, instructions, onClose, onSuccess, checkStatusAction }: DepositStatusDialogProps) {
     const { t } = useTranslation();
     const [status, setStatus] = useState<PaymentStatus>('pending_confirmation');
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isChecking, setIsChecking] = useState(false);
+
+    const checkAction = useRef(checkStatusAction);
+    useEffect(() => { checkAction.current = checkStatusAction; }, [checkStatusAction]);
+
+    useEffect(() => {
+        if (!open || !autoFollow || !reference || status !== 'pending_confirmation') return;
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        async function follow() {
+            try {
+                const result = await checkAction.current(reference);
+                if (!active) return;
+                if (result.success && result.status.toLowerCase() === 'completed') {
+                    setStatus('success');
+                    return;
+                }
+                if (result.status.toLowerCase() === 'failed') {
+                    setStatus('failed');
+                    setErrorMessage(result.message || 'Dépôt non abouti.');
+                    return;
+                }
+            } catch {
+                // Une coupure réseau ne change pas le résultat du paiement.
+            }
+            if (active) timer = setTimeout(follow, 3000);
+        }
+        timer = setTimeout(follow, 1000);
+        return () => { active = false; clearTimeout(timer); };
+    }, [open, autoFollow, reference, status]);
 
     useEffect(() => {
         if (open) {
@@ -71,8 +101,7 @@ export function DepositStatusDialog({ open, reference, instructions, onClose, on
                  setErrorMessage(result.message || t('depositStatusStillPending'));
             }
         } catch (e: any) {
-            setStatus('failed');
-            setErrorMessage(e.message || t('depositFailedMessage'));
+            setErrorMessage(e.message || t('depositStatusStillPending'));
         } finally {
             setIsChecking(false);
         }
@@ -103,14 +132,16 @@ export function DepositStatusDialog({ open, reference, instructions, onClose, on
                             )}
                         </div>
                         <div className="pt-4 flex flex-col gap-2">
-                            <Button onClick={handleCheckStatus} disabled={isChecking}>
-                                {isChecking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                                {t('depositStatusCheckButton')}
-                            </Button>
+                            {!autoFollow && (
+                                <Button onClick={handleCheckStatus} disabled={isChecking}>
+                                    {isChecking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                                    {t('depositStatusCheckButton')}
+                                </Button>
+                            )}
                              {errorMessage && (
                                 <p className="text-xs text-yellow-600 flex items-center justify-center gap-2"><Info className="h-4 w-4"/> {errorMessage}</p>
                             )}
-                            <Button onClick={onClose} variant="ghost" size="sm">{t('depositStatusCancel')}</Button>
+                            <Button onClick={onClose} variant="ghost" size="sm">{autoFollow ? t('depositStatusClose') : t('depositStatusCancel')}</Button>
                         </div>
                     </motion.div>
                 );

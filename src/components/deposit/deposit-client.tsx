@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
@@ -10,7 +11,7 @@ import { africanCountries, internationalMethods } from '@/lib/payment-methods';
 import { MobileMoneyDepositForm } from './mobile-money-deposit-form';
 import { CardDepositForm } from './card-deposit-form';
 import { PayPalDepositForm } from './paypal-deposit-form';
-import { initiateDeposit, initiateCardDeposit, checkDepositStatus } from '@/lib/actions/deposit.actions';
+import { initiateDeposit, initiateCardDeposit, checkDepositStatus, getDepositAttempts } from '@/lib/actions/deposit.actions';
 import { DepositStatusDialog } from './deposit-status-dialog';
 import { useToast } from '@/hooks/use-toast';
 import type { User } from '@/lib/types';
@@ -27,6 +28,22 @@ export function DepositClient({ user }: DepositClientProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [transactionRef, setTransactionRef] = useState<string | null>(null);
   const [status, setStatus] = useState<'pending' | null>(null);
+  const [attempts, setAttempts] = useState<Awaited<ReturnType<typeof getDepositAttempts>>>([]);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const result = await getDepositAttempts();
+        if (active) setAttempts(result);
+      } catch {
+        // Le prochain rafraîchissement relira le journal.
+      }
+    }
+    void load();
+    const timer = setInterval(load, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+
   const inFlight = useRef(false);
   const pendingAttempt = useRef<{ key: string; id: string } | null>(null);
 
@@ -61,8 +78,9 @@ export function DepositClient({ user }: DepositClientProps) {
         if (countryCode === 'CD') pendingAttempt.current = null;
       }
 
-      if (result.success && result.transactionId) {
-        setTransactionRef(result.transactionId);
+      const reference = ('reference' in result && result.reference) || result.transactionId;
+      if (result.success && reference) {
+        setTransactionRef(reference);
         setStatus('pending');
       } else {
         toast({ title: t('error'), description: result.error || t('errorInternal'), variant: 'destructive' });
@@ -172,10 +190,36 @@ export function DepositClient({ user }: DepositClientProps) {
         </CardContent>
       </Card>
 
+      {attempts.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Suivi des demandes de dépôt</CardTitle></CardHeader>
+          <CardContent>
+            <ul className="divide-y">
+              {attempts.map(attempt => (
+                <li key={attempt.reference} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <div>
+                    <p className="font-medium">{attempt.amount.toLocaleString('fr-FR')} {attempt.currency}</p>
+                    <p className="break-all text-sm text-muted-foreground">{attempt.reference}</p>
+                  </div>
+                  {attempt.status === 'Pending' ? (
+                    <Button variant="outline" onClick={() => { setTransactionRef(attempt.reference); setStatus('pending'); }}>
+                      Suivre la confirmation
+                    </Button>
+                  ) : (
+                    <p>{attempt.status === 'Completed' ? 'Dépôt confirmé' : 'Dépôt non abouti'}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
       <DepositStatusDialog
         open={!!status}
         reference={transactionRef}
         instructions={null}
+        autoFollow={Boolean(transactionRef?.startsWith('CP-MM-C2B-'))}
         onClose={() => { setStatus(null); setTransactionRef(null); }}
         onSuccess={() => window.location.href = '/transactions'}
         checkStatusAction={async (ref) => {

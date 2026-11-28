@@ -1,6 +1,8 @@
 'use server';
 
-import { isMobileMoneyReference } from '@/lib/payments/public-mobile-money';
+import { isMobileMoneyReference, publicPaymentReference } from '@/lib/payments/public-mobile-money';
+import { db } from '@/lib/db';
+
 import { getAuthenticatedUser } from './user.actions';
 import { getWonyaTransactionStatus, startWonyaPayment, type WonyaResult } from '@/lib/payments/wonya';
 import { v4 as uuidv4 } from 'uuid';
@@ -126,4 +128,28 @@ export async function checkDepositStatus(reference: string): Promise<{ success: 
         status: 'Completed', 
         message: "Dépôt validé avec succès." 
     };
+}
+
+export async function getDepositAttempts() {
+    const user = await getAuthenticatedUser();
+    if (!user) return [];
+    const { rows } = await db.query(
+        `SELECT reference_code, amount, currency, status, created_at
+         FROM mobile_money_deposit_attempts
+         WHERE sender_id = $1 AND NOT COALESCE((metadata->>'partnerPayment')::boolean, false)
+         UNION ALL
+         SELECT reference_code, amount, currency, status, created_at
+         FROM transactions
+         WHERE sender_id = $1 AND metadata->>'channel' = 'WONYA'
+           AND metadata->>'wonyaType' = 'C2B' AND status IN ('Pending', 'Failed')
+           AND NOT COALESCE((metadata->>'partnerPayment')::boolean, false)
+         ORDER BY created_at DESC LIMIT 20`,
+        [user.id]
+    );
+    return rows.map(row => ({
+        reference: publicPaymentReference(row.reference_code),
+        amount: Number(row.amount),
+        currency: String(row.currency),
+        status: String(row.status),
+    }));
 }

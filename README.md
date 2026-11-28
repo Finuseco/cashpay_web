@@ -20,3 +20,7 @@ Le backend Web exécute les paiements et tient le registre. Les routes Android e
 4. Optionnellement, appliquer l’index de rapprochement avec `psql -X -v ON_ERROR_STOP=1 -f migrations/20261127_mobile_money_pending_index.sql` depuis le dépôt Web, avec la connexion PostgreSQL habituelle. Le registre utilise les tables existantes.
 
 Un 202 signifie que le paiement est en attente. Conserver la même valeur d’`Idempotency-Key` ou la même référence commerciale lors d’une reprise. Utiliser la référence CashPay pour consulter le résultat. Si le rapprochement signale un paiement sans identifiant distant et que le callback n’arrive pas, retrouver l’identifiant dans la console et appeler `POST /api/internal/jobs/mobile-money-payments?id=<id>` avec l’en-tête `x-internal-job-secret`.
+
+### Suivi des dépôts Mobile Money RDC
+
+Avant de déployer, appliquer `migrations/20261128_mobile_money_deposit_attempts.sql` dans la base partagée. Les demandes sont enregistrées séparément du registre financier. Une confirmation de succès inscrit la transaction et crédite le portefeuille dans la même transaction SQL. Les anciens dépôts encore en cours restent rapprochés.

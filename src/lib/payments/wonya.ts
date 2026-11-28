@@ -3,6 +3,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { db } from '@/lib/db';
 import { createTransaction } from '@/lib/actions/transaction.actions';
+import type { PoolClient } from 'pg';
 import type { User } from '@/lib/types';
 import type { TransactionTypeCode } from '@/lib/utils';
 import {
@@ -16,6 +17,7 @@ import { legacyPaymentReference, publicPaymentReference } from './public-mobile-
 
 type WonyaTransaction = {
     id: number;
+    deposit_attempt?: boolean;
     sender_id: number;
     sender_wallet_id: string;
     reference_code: string;
@@ -51,7 +53,8 @@ function paymentResult(transaction: WonyaTransaction) {
     return {
         success: !failed,
         status: failed ? 'Failed' : transaction.status,
-        transactionId: publicPaymentReference(transaction.reference_code),
+        transactionId: transaction.deposit_attempt && transaction.status !== 'Completed'
+            ? undefined : publicPaymentReference(transaction.reference_code),
         reference: publicPaymentReference(transaction.reference_code),
         amount: Number(transaction.amount),
         currency: transaction.currency,
@@ -60,6 +63,32 @@ function paymentResult(transaction: WonyaTransaction) {
         message: failed ? 'Le paiement Mobile Money a échoué.' : undefined,
         error: failed ? 'Le paiement Mobile Money a échoué.' : undefined,
     };
+}
+
+function paymentTable(payment: WonyaTransaction) {
+    return payment.deposit_attempt ? 'mobile_money_deposit_attempts' : 'transactions';
+}
+
+async function findPayment(
+    connection: Pick<PoolClient, 'query'> | typeof db,
+    reference: string,
+    alternate: string,
+    userId?: number
+) {
+    const ownerFilter = userId === undefined ? '' : 'AND sender_id = $3';
+    const params = userId === undefined ? [reference, alternate] : [reference, alternate, userId];
+    const { rows } = await connection.query(
+        `SELECT *, true AS deposit_attempt FROM mobile_money_deposit_attempts
+         WHERE reference_code IN ($1, $2) ${ownerFilter} ORDER BY id LIMIT 1`,
+        params
+    );
+    if (rows[0]) return rows[0] as WonyaTransaction;
+    const legacy = await connection.query(
+        `SELECT * FROM transactions WHERE reference_code IN ($1, $2)
+         AND metadata->>'channel' = 'WONYA' ${ownerFilter} ORDER BY id LIMIT 1`,
+        params
+    );
+    return (legacy.rows[0] as WonyaTransaction | undefined) || null;
 }
 
 export async function startWonyaPayment(input: {
@@ -94,17 +123,30 @@ export async function startWonyaPayment(input: {
     try {
         await connection.query('BEGIN');
         await connection.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [legacyReference]);
-        const existing = await connection.query<WonyaTransaction>(
-            "SELECT * FROM transactions WHERE reference_code IN ($1, $2) AND sender_id = $3 AND metadata->>'channel' = 'WONYA' ORDER BY id LIMIT 1",
-            [reference, legacyReference, user.id]
-        );
-        if (existing.rows[0]) {
-            transaction = existing.rows[0];
+        const existing = await findPayment(connection, reference, legacyReference, user.id);
+        if (existing) {
+            transaction = existing;
             if (Number(transaction.amount) !== amount || transaction.currency !== currency ||
                 transaction.metadata.phoneNumber !== phoneNumber || Boolean(transaction.metadata.partnerPayment) !== partnerPayment) {
                 await connection.query('ROLLBACK');
                 return { success: false, error: 'Cette clé correspond à une autre demande.' };
             }
+        } else if (type === 'C2B') {
+            const saved = await connection.query<WonyaTransaction>(
+                `INSERT INTO mobile_money_deposit_attempts
+                    (reference_code, sender_id, sender_wallet_id, amount, currency, description, metadata)
+                 SELECT $1, user_id, id_wallet, $4, $5, $6, $7::jsonb
+                 FROM wallets WHERE user_id = $2 AND id_wallet = $3
+                 RETURNING *, true AS deposit_attempt`,
+                [reference, user.id, user.id_wallet, amount, currency, description, JSON.stringify({
+                    channel: 'WONYA', wonyaType: type, method: 'mobile_money', phoneNumber, operator, partnerPayment,
+                })]
+            );
+            if (!saved.rows[0]) {
+                await connection.query('ROLLBACK');
+                return { success: false, error: 'Portefeuille CashPay introuvable.' };
+            }
+            transaction = saved.rows[0];
         } else {
             const result = await createTransaction({
                 user, typeCode, amount, currency, description, connection,
@@ -154,14 +196,15 @@ async function settleWonyaPayment(
         wonyaCommission: payment.commission,
     } : {};
     const successful = status === 'successful';
-    const failed = Boolean(failure) || status === 'failed';
+    const failed = Boolean(failure) || ['failed', 'cancelled', 'canceled', 'expired'].includes(status || '');
+    const table = paymentTable(transaction);
     const connection = await db.getConnection();
 
     try {
         await connection.query('BEGIN');
         const { rows: [locked] } = await connection.query<WonyaTransaction>(
-            "SELECT * FROM transactions WHERE id = $1 AND metadata->>'channel' = 'WONYA' FOR UPDATE",
-            [transaction.id]
+            `SELECT *, $2::boolean AS deposit_attempt FROM ${table} WHERE id = $1 AND metadata->>'channel' = 'WONYA' FOR UPDATE`,
+            [transaction.id, Boolean(transaction.deposit_attempt)]
         );
         if (!locked || locked.status !== 'Pending') {
             await connection.query('COMMIT');
@@ -204,12 +247,23 @@ async function settleWonyaPayment(
                 if (suspense.rowCount !== 1) throw new Error('Portefeuille de cantonnement introuvable.');
             }
         }
+        const details = JSON.stringify({
+            ...metadata,
+            ...(failed && { failure_reason: failure || 'Paiement refusé par Wonya Code.' }),
+        });
+        if (successful && locked.deposit_attempt) {
+            await connection.query(
+                `INSERT INTO transactions
+                    (reference_code, type_code, status, amount, currency, fee, description, sender_id, sender_wallet_id, metadata)
+                 VALUES ($1, 'DP', 'Completed', $2, $3, 0, $4, $5, $6, $7::jsonb || $8::jsonb)`,
+                [locked.reference_code, locked.amount, locked.currency, locked.description,
+                    locked.sender_id, locked.sender_wallet_id, JSON.stringify(locked.metadata), details]
+            );
+        }
         const { rows: [updated] } = await connection.query<WonyaTransaction>(
-            `UPDATE transactions SET status = $2, metadata = metadata || $3::jsonb WHERE id = $1 RETURNING *`,
-            [locked.id, localStatus, JSON.stringify({
-                ...metadata,
-                ...(failed && { failure_reason: failure || 'Paiement refusé par Wonya Code.' }),
-            })]
+            `UPDATE ${table} SET status = $2, metadata = metadata || $3::jsonb WHERE id = $1
+             RETURNING *, $4::boolean AS deposit_attempt`,
+            [locked.id, localStatus, details, Boolean(locked.deposit_attempt)]
         );
         await connection.query('COMMIT');
         return updated;
@@ -232,7 +286,7 @@ async function refreshWonyaPayment(transaction: WonyaTransaction) {
 
         // Une seule soumission automatique. Un résultat réseau ambigu reste en attente.
         const claim = await db.query(
-            `UPDATE transactions
+            `UPDATE ${paymentTable(transaction)}
              SET metadata = metadata || jsonb_build_object('wonyaSubmittedAt', NOW())
              WHERE id = $1 AND status = 'Pending' AND NOT (metadata ? 'wonyaSubmittedAt')`,
             [transaction.id]
@@ -265,34 +319,40 @@ async function refreshWonyaPayment(transaction: WonyaTransaction) {
 }
 
 export async function getWonyaTransactionStatus(userId: number, reference: string, partnerPayment = false) {
-    const { rows: [transaction] }: { rows: WonyaTransaction[] } = await db.query(
-        "SELECT * FROM transactions WHERE reference_code IN ($1, $2) AND sender_id = $3 AND metadata->>'channel' = 'WONYA' ORDER BY id LIMIT 1",
-        [reference, legacyPaymentReference(reference), userId]
-    );
+    const transaction = await findPayment(db, reference, legacyPaymentReference(reference), userId);
     return transaction && Boolean(transaction.metadata.partnerPayment) === partnerPayment ? refreshWonyaPayment(transaction) : null;
 }
 
 export async function reconcileWonyaTransactions() {
     if (!wonyaConfigured()) throw new Error('Wonya Code est indisponible.');
-    const { rows }: { rows: WonyaTransaction[] } = await db.query(
-        `WITH batch AS (
-            SELECT id FROM transactions
-            WHERE status = 'Pending' AND metadata->>'channel' = 'WONYA'
-              AND (metadata ? 'externalReference' OR NOT (metadata ? 'wonyaSubmittedAt'))
-            ORDER BY metadata->>'wonyaCheckedAt' NULLS FIRST, id
-            LIMIT 20 FOR UPDATE SKIP LOCKED
-        )
-        UPDATE transactions AS t
-        SET metadata = t.metadata || jsonb_build_object('wonyaCheckedAt', NOW())
-        FROM batch WHERE t.id = batch.id RETURNING t.*`
-    );
+    const batches = await Promise.all((['mobile_money_deposit_attempts', 'transactions'] as const).map(async table => {
+        const { rows } = await db.query(
+            `WITH batch AS (
+                SELECT id FROM ${table}
+                WHERE status = 'Pending' AND metadata->>'channel' = 'WONYA'
+                  AND (metadata ? 'externalReference' OR NOT (metadata ? 'wonyaSubmittedAt'))
+                ORDER BY metadata->>'wonyaCheckedAt' NULLS FIRST, id
+                LIMIT 10 FOR UPDATE SKIP LOCKED
+             )
+             UPDATE ${table} AS t
+             SET metadata = t.metadata || jsonb_build_object('wonyaCheckedAt', NOW())
+             FROM batch WHERE t.id = batch.id RETURNING t.*, $1::boolean AS deposit_attempt`,
+            [table === 'mobile_money_deposit_attempts']
+        );
+        return rows as WonyaTransaction[];
+    }));
+    const rows = batches.flat();
     let finalized = 0;
     for (let index = 0; index < rows.length; index += 5) {
         const results = await Promise.all(rows.slice(index, index + 5).map(refreshWonyaPayment));
         finalized += results.filter(result => result.status !== 'Pending').length;
     }
     const { rows: [unresolved] } = await db.query(
-        `SELECT count(*)::integer AS count FROM transactions
+        `SELECT count(*)::integer AS count FROM (
+             SELECT status, metadata FROM transactions WHERE status = 'Pending'
+             UNION ALL
+             SELECT status, metadata FROM mobile_money_deposit_attempts WHERE status = 'Pending'
+         ) AS pending
          WHERE status = 'Pending' AND metadata->>'channel' = 'WONYA'
            AND metadata ? 'wonyaSubmittedAt' AND NOT (metadata ? 'externalReference')
            AND (metadata->>'wonyaSubmittedAt')::timestamptz < NOW() - INTERVAL '1 minute'`
@@ -303,10 +363,8 @@ export async function reconcileWonyaTransactions() {
 export async function reconcileWonyaPaymentById(id: string, reference?: string) {
     // Le callback indique la référence à rechercher ; le GET authentifié confirme le résultat.
     const payment = reference ? null : await getWonyaPayment(id);
-    const { rows: [transaction] }: { rows: WonyaTransaction[] } = await db.query(
-        "SELECT * FROM transactions WHERE reference_code = $1 AND metadata->>'channel' = 'WONYA'",
-        [reference || payment.merchantReference]
-    );
+    const key = reference || payment.merchantReference;
+    const transaction = await findPayment(db, key, legacyPaymentReference(key));
     if (!transaction) return null;
     if (transaction.status !== 'Pending') return paymentResult(transaction);
     return paymentResult(await settleWonyaPayment(transaction, payment || await getWonyaPayment(id)));

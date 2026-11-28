@@ -183,6 +183,7 @@ export async function GET(request: NextRequest) {
 
         const conditions: string[] = [
             '(t.sender_id = $1 OR t.receiver_id = $1)',
+            "NOT COALESCE(t.status <> 'Completed' AND t.metadata->>'channel' = 'WONYA' AND t.metadata->>'wonyaType' = 'C2B', false)",
         ];
 
         const values: unknown[] = [

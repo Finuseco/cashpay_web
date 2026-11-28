@@ -396,6 +396,8 @@ export async function getUserTransactions(userId: number, limit: number = 20, da
              LEFT JOIN users s ON t.sender_id = s.id
              LEFT JOIN users r ON t.receiver_id = r.id
              WHERE (t.sender_id = $1::integer OR t.receiver_id = $1::integer) AND t.status IN ('Completed', 'Pending', 'Reversed')
+               AND NOT COALESCE(t.status <> 'Completed' AND t.metadata->>'channel' = 'WONYA'
+                                AND t.metadata->>'wonyaType' = 'C2B', false)
         `;
         const params: (number | Date)[] = [userId];
         if (dateRange) {
