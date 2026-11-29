@@ -1,7 +1,4 @@
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
-
-'use server';
-
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { format } from 'date-fns';
