@@ -1,3 +1,4 @@
+import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
 
 'use server';
 
@@ -22,6 +23,9 @@ const clientRegisterSchema = z.object({
 });
 
 export async function POST(request: Request) {
+    if (!accountCreationEnabled()) {
+        return NextResponse.json({ success: false, error: REGISTRATION_CLOSED_MESSAGE }, { status: 403 });
+    }
   const connection = await db.getConnection();
   try {
     const body = await request.json();

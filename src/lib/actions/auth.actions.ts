@@ -1,5 +1,6 @@
 'use server';
 
+import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
 import { blockedAccountMessage } from '@/lib/account-status';
 
 import type { User } from '../types';
@@ -69,6 +70,7 @@ function generatePin(): string {
 }
 
 export async function registerUser(data: any): Promise<{ success: true; id_wallet: string; token: string; user: User } | { success: false; error: string; }> {
+    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
     const { ...formData } = data;
 
     if (!formData.phone || !formData.countryCode || !formData.country) {
@@ -477,6 +479,7 @@ export async function sendOtp(userId: number, method: 'sms' | 'email' | 'whatsap
 }
 
 export async function sendRegistrationOtp(destination: string, channel: 'sms' | 'whatsapp' = 'sms'): Promise<SendOtpSuccess | SendOtpError> {
+    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
     const otp = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 

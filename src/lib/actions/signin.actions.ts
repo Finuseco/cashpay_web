@@ -1,5 +1,6 @@
 'use server';
 
+import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
 import { db } from '@/lib/db';
 import { handleDbError, saveBase64Image } from './helpers';
 import { formatUser } from '../utils';
@@ -46,6 +47,7 @@ export async function checkAvailability(type: 'email' | 'id_number', value: stri
 }
 
 export async function sendEmailOtp(email: string) {
+    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     
@@ -88,6 +90,7 @@ export async function verifyEmailOtp(email: string, otp: string) {
 }
 
 export async function registerNewAccount(data: any): Promise<{ success: boolean; id_wallet?: string; token?: string; user?: User; error?: string }> {
+    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
     const { ...formData } = data;
     
     console.log("[Register Action] Starting registration for:", formData.email || formData.phone);
