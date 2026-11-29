@@ -1,5 +1,6 @@
 'use client';
 
+import { displayPaymentReference } from '@/lib/payments/public-mobile-money';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -196,10 +197,10 @@ export function DepositClient({ user }: DepositClientProps) {
           <CardContent>
             <ul className="divide-y">
               {attempts.map(attempt => (
-                <li key={attempt.reference} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <li key={displayPaymentReference(attempt.reference)} className="flex flex-wrap items-center justify-between gap-2 py-3">
                   <div>
                     <p className="font-medium">{attempt.amount.toLocaleString('fr-FR')} {attempt.currency}</p>
-                    <p className="break-all text-sm text-muted-foreground">{attempt.reference}</p>
+                    <p className="break-all text-sm text-muted-foreground">{displayPaymentReference(attempt.reference)}</p>
                   </div>
                   {attempt.status === 'Pending' ? (
                     <Button variant="outline" onClick={() => { setTransactionRef(attempt.reference); setStatus('pending'); }}>

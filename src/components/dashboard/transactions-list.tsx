@@ -2,6 +2,7 @@
 
 "use client";
 
+import { displayPaymentReference } from '@/lib/payments/public-mobile-money';
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
@@ -128,7 +129,7 @@ export function TransactionsList({ initialTransactions, limit }: TransactionsLis
                         {transaction.date}
                     </TableCell>
                     <TableCell className="hidden lg:table-cell text-right font-mono text-xs text-muted-foreground">
-                        {transaction.reference}
+                        {displayPaymentReference(transaction.reference)}
                     </TableCell>
                     </TableRow>
                 ))}

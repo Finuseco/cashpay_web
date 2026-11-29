@@ -1,5 +1,6 @@
 'use client';
 
+import { displayPaymentReference } from '@/lib/payments/public-mobile-money';
 import { useRef, useEffect, useState } from 'react';
 import { useTranslation } from "react-i18next";
 import { Printer, Share2, Loader2, ShieldCheck, Usb, UserCheck } from "lucide-react";
@@ -49,7 +50,7 @@ const ReceiptLayout = ({ transaction, user, isPdf = false, logoBase64, hideLogo 
 
             <div className="space-y-1 text-[10px]">
                 <div className="flex justify-between"><span className={cn(isPdf ? "text-gray-600" : "text-muted-foreground")}>{t('receiptDate')}:</span><span>{transaction.date} {transaction.time}</span></div>
-                <div className="flex justify-between"><span className={cn(isPdf ? "text-gray-600" : "text-muted-foreground")}>{t('receiptReference')}:</span><span className="font-semibold break-all">{transaction.reference}</span></div>
+                <div className="flex justify-between"><span className={cn(isPdf ? "text-gray-600" : "text-muted-foreground")}>{t('receiptReference')}:</span><span className="font-semibold break-all">{displayPaymentReference(transaction.reference)}</span></div>
                 <div className="flex justify-between"><span className={cn(isPdf ? "text-gray-600" : "text-muted-foreground")}>Type:</span><span className="font-semibold break-all uppercase">{isHsm ? 'Hardware Value Asset' : transaction.description}</span></div>
             </div>
 
@@ -208,7 +209,7 @@ export function TransactionReceipt({ transaction }: { transaction: Transaction }
             y += 5;
             
             pdf.setFontSize(7);
-            pdf.text(`Réf: ${transaction.reference}`, 40, y, { align: 'center' });
+            pdf.text(`Réf: ${displayPaymentReference(transaction.reference)}`, 40, y, { align: 'center' });
             y += 7;
     
             pdf.setLineDashPattern([0.5, 0.5], 0);
@@ -289,7 +290,7 @@ export function TransactionReceipt({ transaction }: { transaction: Transaction }
             pdf.setFontSize(7);
             pdf.text("Merci d'utiliser CashPay.", 40, y, { align: 'center' });
     
-            pdf.save(`cashpay-receipt-${transaction.reference}.pdf`);
+            pdf.save(`cashpay-receipt-${displayPaymentReference(transaction.reference)}.pdf`);
     
         } catch (error) {
             console.error("PDF generation failed:", error);

@@ -116,6 +116,40 @@ export function BankTransferClient({ user, currencies, countries }: { user: User
     const { openAlert } = useAlertDialog();
     const [selectedBank, setSelectedBank] = useState<string | null>(null);
 
+    const [payment, setPayment] = useState<{ reference: string; status: string; message?: string } | null>(null);
+    const paymentReference = payment?.reference;
+    const paymentStatus = payment?.status;
+
+    React.useEffect(() => {
+        if (!paymentReference || paymentStatus !== 'Pending') return;
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        const controller = new AbortController();
+
+        async function check() {
+            try {
+                const response = await fetch(
+                    `/api/v1/withdrawals?reference=${encodeURIComponent(paymentReference!)}`,
+                    { cache: 'no-store', signal: controller.signal }
+                );
+                if (response.ok) {
+                    const result = await response.json();
+                    if (!active) return;
+                    if (['Pending', 'Completed', 'Failed'].includes(result.status)) {
+                        setPayment({ reference: paymentReference!, status: result.status, message: result.message });
+                        if (result.status !== 'Pending') return;
+                    }
+                }
+            } catch {
+                // La consultation est reprise après une erreur réseau.
+            }
+            if (active) timer = setTimeout(check, 3000);
+        }
+
+        timer = setTimeout(check, 3000);
+        return () => { active = false; clearTimeout(timer); controller.abort(); };
+    }, [paymentReference, paymentStatus]);
+
     const inFlight = React.useRef(false);
     const pendingAttempt = React.useRef<{ key: string; id: string } | null>(null);
 
@@ -133,14 +167,8 @@ export function BankTransferClient({ user, currencies, countries }: { user: User
             const result = await processRdcMobilePayout({ ...details, requestId: attempt.id });
             pendingAttempt.current = null;
 
-            if (result.success) {
-                openAlert({
-                    title: result.status === 'Pending' ? "Transfert en attente" : "Transfert réussi",
-                    description: result.status === 'Pending'
-                        ? (result.message || `Suivez le transfert dans vos transactions. Référence : ${result.reference}.`)
-                        : `Votre transfert de ${details.amount} ${details.currency} est confirmé.`,
-                    variant: "success",
-                });
+            if (result.success && result.reference && result.status) {
+                setPayment({ reference: result.reference, status: result.status, message: result.message });
                 setSelectedService(null);
             } else {
                 openAlert({
@@ -248,6 +276,13 @@ export function BankTransferClient({ user, currencies, countries }: { user: User
                     <h1 className="text-3xl font-bold text-foreground">Retrait & Virement Bancaire</h1>
                     <p className="text-muted-foreground mt-2">Retirez des fonds de votre portefeuille CashPay vers un compte bancaire ou un service partenaire.</p>
                 </div>
+                {payment && (
+                    <div role="status" aria-live="polite" className="my-4 rounded-lg border p-4">
+                        <p className="font-semibold">{payment.status === 'Pending' ? 'Retrait en cours'
+                            : payment.status === 'Completed' ? 'Retrait confirmé' : 'Retrait non abouti'}</p>
+                        {payment.message && <p className="text-sm text-muted-foreground">{payment.message}</p>}
+                    </div>
+                )}
                  <AnimatePresence mode="wait">
                     {renderContent()}
                  </AnimatePresence>

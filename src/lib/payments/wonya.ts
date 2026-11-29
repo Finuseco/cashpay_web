@@ -79,7 +79,9 @@ function paymentResult(transaction: WonyaTransaction) {
         creditedAmount: transaction.metadata.creditedAmount,
         submission,
         message: error || (submission === 'accepted'
-            ? 'Demande envoyée. Confirme le paiement sur ton téléphone si une confirmation est demandée.'
+            ? (transaction.metadata.wonyaType === 'C2B'
+                ? 'Demande envoyée. Confirme le paiement sur ton téléphone si une confirmation est demandée.'
+                : 'Retrait envoyé. Confirmation du transfert en cours.')
             : submission === 'unconfirmed' ? 'Envoi en cours de vérification. Consulte cette demande avant de réessayer.' : undefined),
         error,
     };

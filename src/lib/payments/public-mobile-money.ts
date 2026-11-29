@@ -20,3 +20,7 @@ export function publicPaymentMetadata(metadata: Record<string, unknown> | null) 
         ...(typeof metadata.operator === 'string' && metadata.operator !== 'wonya' && { operator: metadata.operator }),
     };
 }
+
+export function displayPaymentReference(reference: string) {
+    return reference.replace(/^(?:CP-MM|WONYA)-(?:C2B|B2C)-/, 'CP-MM-');
+}

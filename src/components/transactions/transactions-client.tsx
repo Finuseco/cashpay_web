@@ -1,5 +1,6 @@
 'use client';
 
+import { displayPaymentReference } from '@/lib/payments/public-mobile-money';
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDownLeft, ArrowUpRight, Utensils, Car, ShoppingCart, DollarSign } from "lucide-react";
@@ -122,7 +123,7 @@ export function TransactionsClient({ initialTransactions, limit }: TransactionsC
                         </div>
                         <div className="flex-1 min-w-0">
                             <p className="font-bold text-sm text-foreground truncate">{transaction.description}</p>
-                            <p className="text-[10px] text-muted-foreground uppercase font-medium mt-0.5">{transaction.time} • {transaction.reference.substring(0, 8)}</p>
+                            <p className="text-[10px] text-muted-foreground uppercase font-medium mt-0.5">{transaction.time} • {displayPaymentReference(transaction.reference).substring(0, 8)}</p>
                         </div>
                         <div className="text-right">
                             <p
