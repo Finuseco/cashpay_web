@@ -31,7 +31,13 @@ export function congoleseMobileNumber(value: string) {
     return /^[89]\d{8}$/.test(phone) ? `0${phone}` : null;
 }
 
-export class WonyaRejected extends Error {}
+export class WonyaHttpError extends Error {
+    constructor(readonly status: number, readonly code: string) {
+        super(`Wonya HTTP ${status} (${code})`);
+    }
+}
+
+export class WonyaRejected extends WonyaHttpError {}
 
 async function requestPayment(id?: string, payment?: WonyaRequest): Promise<WonyaPayment> {
     const token = process.env.WONYA_API_TOKEN?.trim();
@@ -51,10 +57,15 @@ async function requestPayment(id?: string, payment?: WonyaRequest): Promise<Wony
         redirect: 'error',
         signal: AbortSignal.timeout(8000),
     });
-    if (payment && [400, 401, 403, 422].includes(response.status)) {
-        throw new WonyaRejected(`Demande refusée par Wonya Code (HTTP ${response.status}).`);
+    if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        const code = typeof problem?.code === 'string' && /^[a-z0-9_]{1,64}$/.test(problem.code)
+            ? problem.code : 'unknown_error';
+        if (payment && [400, 401, 403, 422].includes(response.status)) {
+            throw new WonyaRejected(response.status, code);
+        }
+        throw new WonyaHttpError(response.status, code);
     }
-    if (!response.ok) throw new Error(`Wonya Code HTTP ${response.status}`);
 
     const result = await response.json() as WonyaPayment;
     if (typeof result?.id !== 'string' || !/^\d{12}$/.test(result.id) ||

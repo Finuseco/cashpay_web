@@ -46,6 +46,7 @@ export function DepositStatusDialog({ open, autoFollow, reference, instructions,
     const { t } = useTranslation();
     const [status, setStatus] = useState<PaymentStatus>('pending_confirmation');
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [progressMessage, setProgressMessage] = useState<string>();
     const [isChecking, setIsChecking] = useState(false);
 
     const checkAction = useRef(checkStatusAction);
@@ -63,6 +64,7 @@ export function DepositStatusDialog({ open, autoFollow, reference, instructions,
                     setStatus('success');
                     return;
                 }
+                setProgressMessage(result.message || undefined);
                 if (result.status.toLowerCase() === 'failed') {
                     setStatus('failed');
                     setErrorMessage(result.message || 'Dépôt non abouti.');
@@ -81,6 +83,7 @@ export function DepositStatusDialog({ open, autoFollow, reference, instructions,
         if (open) {
             setStatus('pending_confirmation');
             setErrorMessage(null);
+            setProgressMessage(undefined);
         }
     }, [open]);
 
@@ -121,14 +124,14 @@ export function DepositStatusDialog({ open, autoFollow, reference, instructions,
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center space-y-4">
                         <AnimatedCircles />
                         <div className="space-y-2">
-                            <h3 className="text-xl font-bold text-foreground">{t('depositStatusValidating')}</h3>
+                            <h3 className="text-xl font-bold text-foreground">{autoFollow ? 'Confirmation du dépôt' : t('depositStatusValidating')}</h3>
                             {instructions ? (
                                 <div className="p-4 bg-primary/5 rounded-lg text-sm text-primary-foreground">
                                     <p className="font-bold mb-2">{t('paymentInstructions')}</p>
                                     <p className="text-base font-mono bg-background/50 p-3 rounded-md">{instructions}</p>
                                 </div>
                             ) : (
-                                <p className="text-sm text-muted-foreground px-6">{t('depositStatusInstructions')}</p>
+                                <p className="text-sm text-muted-foreground px-6">{progressMessage || (autoFollow ? 'Vérification de la demande Mobile Money…' : t('depositStatusInstructions'))}</p>
                             )}
                         </div>
                         <div className="pt-4 flex flex-col gap-2">

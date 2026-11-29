@@ -134,7 +134,7 @@ export async function POST(request: NextRequest) {
             });
             return NextResponse.json(
                 { ...result, status: result.status || 'Failed', operator },
-                { status: result.success ? 200 : 400 }
+                { status: result.success ? (result.status === 'Pending' ? 202 : 200) : 400 }
             );
         }
 

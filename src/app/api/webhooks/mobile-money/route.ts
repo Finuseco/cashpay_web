@@ -44,12 +44,20 @@ export async function POST(request: NextRequest) {
     if (!isMobileMoneyReference(reference)) return NextResponse.json({ received: true });
 
     try {
-        const result = await reconcileWonyaPaymentById(id, reference);
-        if (result?.status === 'Pending' && event !== 'payment.pending') {
+        const expectedStatus = event === 'payment.successful' ? 'successful'
+            : event === 'payment.failed' ? 'failed' : undefined;
+        const result = await reconcileWonyaPaymentById(id, reference, expectedStatus);
+        if (!result) {
+            console.warn('[Wonya] Callback sans demande locale', reference, event);
+            return NextResponse.json({ error: 'Demande en attente de rapprochement.' }, { status: 503 });
+        }
+        if (result.status === 'Pending' && event !== 'payment.pending') {
             return NextResponse.json({ error: 'Statut final en attente.' }, { status: 503 });
         }
+        console.info('[Wonya] Callback rapproché', reference, event, result.status);
         return NextResponse.json({ received: true });
     } catch {
+        console.warn('[Wonya] Callback à rapprocher', reference, event);
         return NextResponse.json({ error: 'Rapprochement indisponible.' }, { status: 503 });
     }
 }

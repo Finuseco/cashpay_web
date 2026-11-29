@@ -174,7 +174,7 @@ export async function POST(request: NextRequest) {
           phoneNumber: phone, operator: operator || 'mobile_money_rdc',
           requestId: request.headers.get('Idempotency-Key') ?? (body.reference ? reference : undefined),
         });
-        return json(result, result.success ? 200 : 400);
+        return json(result, result.success ? (result.status === 'Pending' ? 202 : 200) : 400);
       }
 
       if (!country || !operator || !phone) {

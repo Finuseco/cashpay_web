@@ -137,7 +137,7 @@ export function BankTransferClient({ user, currencies, countries }: { user: User
                 openAlert({
                     title: result.status === 'Pending' ? "Transfert en attente" : "Transfert réussi",
                     description: result.status === 'Pending'
-                        ? `Suivez le transfert dans vos transactions. Référence : ${result.reference}.`
+                        ? (result.message || `Suivez le transfert dans vos transactions. Référence : ${result.reference}.`)
                         : `Votre transfert de ${details.amount} ${details.currency} est confirmé.`,
                     variant: "success",
                 });

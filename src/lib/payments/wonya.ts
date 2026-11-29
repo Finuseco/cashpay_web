@@ -7,10 +7,11 @@ import type { PoolClient } from 'pg';
 import type { User } from '@/lib/types';
 import type { TransactionTypeCode } from '@/lib/utils';
 import {
-    congoleseMobileNumber, createWonyaPayment, getWonyaPayment, wonyaConfigured, WonyaRejected,
+    congoleseMobileNumber, createWonyaPayment, getWonyaPayment, wonyaConfigured, WonyaRejected, WonyaHttpError,
     type WonyaPayment, type WonyaRequest,
 } from '@/services/wonya';
 
+import { isRdc } from './rdc';
 import { PAYOUT_SUSPENSE_WALLET_ID } from './payout-suspense';
 import { MOBILE_MONEY_PAYOUT_MINIMUM } from './mobile-money-limits';
 import { legacyPaymentReference, publicPaymentReference } from './public-mobile-money';
@@ -32,6 +33,7 @@ type WonyaTransaction = {
         externalReference?: string;
         partnerPayment?: boolean;
         creditedAmount?: number;
+        paymentFailureCode?: string;
     };
 };
 
@@ -44,12 +46,27 @@ export type WonyaResult = {
     currency?: string;
     fee?: number;
     creditedAmount?: number;
+    submission?: 'accepted' | 'unconfirmed';
     message?: string;
     error?: string;
 };
 
+function failureMessage(code?: string) {
+    switch (code) {
+        case 'invalid_payment': return 'Vérifie le numéro Mobile Money, le montant et la devise.';
+        case 'insufficient_balance': return 'Le service dispose d’un solde insuffisant dans cette devise.';
+        case 'invalid_api_token':
+        case 'insufficient_scope': return 'Le service Mobile Money est temporairement indisponible.';
+        default: return 'Le paiement Mobile Money n’a pas abouti.';
+    }
+}
+
 function paymentResult(transaction: WonyaTransaction) {
     const failed = ['Failed', 'Reversed'].includes(transaction.status);
+    const submission: WonyaResult['submission'] = transaction.status === 'Pending'
+        ? transaction.metadata.externalReference ? 'accepted' : 'unconfirmed'
+        : undefined;
+    const error = failed ? failureMessage(transaction.metadata.paymentFailureCode) : undefined;
     return {
         success: !failed,
         status: failed ? 'Failed' : transaction.status,
@@ -60,8 +77,11 @@ function paymentResult(transaction: WonyaTransaction) {
         currency: transaction.currency,
         fee: Number(transaction.fee || 0),
         creditedAmount: transaction.metadata.creditedAmount,
-        message: failed ? 'Le paiement Mobile Money a échoué.' : undefined,
-        error: failed ? 'Le paiement Mobile Money a échoué.' : undefined,
+        submission,
+        message: error || (submission === 'accepted'
+            ? 'Demande envoyée. Confirme le paiement sur ton téléphone si une confirmation est demandée.'
+            : submission === 'unconfirmed' ? 'Envoi en cours de vérification. Consulte cette demande avant de réessayer.' : undefined),
+        error,
     };
 }
 
@@ -102,8 +122,14 @@ export async function startWonyaPayment(input: {
     requestId?: string;
     partnerPayment?: boolean;
 }): Promise<WonyaResult> {
-    if (!wonyaConfigured()) return { success: false, error: 'Service Mobile Money indisponible.' };
     const { user, type, typeCode, amount, currency, operator, requestId, partnerPayment = false } = input;
+    if (!partnerPayment && !isRdc(user.country)) {
+        return { success: false, error: 'Le Mobile Money RDC est disponible pour les profils RDC.' };
+    }
+    if (!wonyaConfigured()) {
+        console.error('[Wonya] Jeton API absent dans le processus Web.');
+        return { success: false, error: 'Service Mobile Money indisponible.' };
+    }
     const phoneNumber = typeof input.phoneNumber === 'string' ? congoleseMobileNumber(input.phoneNumber) : null;
     if (!phoneNumber) return { success: false, error: 'Numéro Mobile Money RDC invalide.' };
     if (currency !== 'USD' && currency !== 'CDF') return { success: false, error: 'Devise non supportée (CDF ou USD).' };
@@ -164,7 +190,10 @@ export async function startWonyaPayment(input: {
         await connection.query('COMMIT');
     } catch (error) {
         await connection.query('ROLLBACK');
-        throw error;
+        console.error('[Wonya] Préparation impossible', {
+            reference, code: (error as { code?: string }).code,
+        });
+        return { success: false, error: 'Impossible de préparer la demande Mobile Money.' };
     } finally {
         connection.release();
     }
@@ -181,10 +210,14 @@ function verifyWonyaPayment(transaction: WonyaTransaction, payment: WonyaPayment
     }
 }
 
+function isFailedStatus(status?: string) {
+    return ['failed', 'cancelled', 'canceled', 'expired'].includes(status || '');
+}
+
 async function settleWonyaPayment(
     transaction: WonyaTransaction,
     payment: WonyaPayment | null,
-    failure?: string
+    failure?: WonyaRejected
 ) {
     if (payment) verifyWonyaPayment(transaction, payment);
 
@@ -196,7 +229,7 @@ async function settleWonyaPayment(
         wonyaCommission: payment.commission,
     } : {};
     const successful = status === 'successful';
-    const failed = Boolean(failure) || ['failed', 'cancelled', 'canceled', 'expired'].includes(status || '');
+    const failed = Boolean(failure) || isFailedStatus(status);
     const table = paymentTable(transaction);
     const connection = await db.getConnection();
 
@@ -249,7 +282,7 @@ async function settleWonyaPayment(
         }
         const details = JSON.stringify({
             ...metadata,
-            ...(failed && { failure_reason: failure || 'Paiement refusé par Wonya Code.' }),
+            ...(failed && { failure_reason: failure?.message || 'Paiement refusé par Wonya Code.', paymentFailureCode: failure?.code }),
         });
         if (successful && locked.deposit_attempt) {
             await connection.query(
@@ -293,6 +326,7 @@ async function refreshWonyaPayment(transaction: WonyaTransaction) {
         );
         if (claim.rowCount !== 1) return paymentResult(transaction);
 
+        console.info('[Wonya] Soumission', transaction.reference_code, transaction.metadata.wonyaType, transaction.currency);
         const payment = await createWonyaPayment({
             reference: transaction.reference_code,
             amount: Number(transaction.amount),
@@ -302,12 +336,16 @@ async function refreshWonyaPayment(transaction: WonyaTransaction) {
             description: transaction.description,
         });
         verifyWonyaPayment(transaction, payment);
+        console.info('[Wonya] Demande reçue', transaction.reference_code, payment.status);
         // Conserver l’identifiant avant toute confirmation et suivre le résultat avec le GET.
         return paymentResult(await settleWonyaPayment(transaction, { ...payment, status: 'pending' }));
     } catch (error) {
+        if (error instanceof WonyaHttpError) {
+            console.warn('[Wonya] Réponse API', transaction.reference_code, error.status, error.code);
+        }
         if (error instanceof WonyaRejected) {
             try {
-                return paymentResult(await settleWonyaPayment(transaction, null, error.message));
+                return paymentResult(await settleWonyaPayment(transaction, null, error));
             } catch {
                 console.error('[Wonya] Échec du rapprochement du refus', transaction.reference_code);
             }
@@ -360,12 +398,21 @@ export async function reconcileWonyaTransactions() {
     return { checked: rows.length, finalized, awaitingProviderReference: unresolved.count };
 }
 
-export async function reconcileWonyaPaymentById(id: string, reference?: string) {
+export async function reconcileWonyaPaymentById(
+    id: string,
+    reference?: string,
+    expectedStatus?: 'successful' | 'failed'
+) {
     // Le callback indique la référence à rechercher ; le GET authentifié confirme le résultat.
     const payment = reference ? null : await getWonyaPayment(id);
     const key = reference || payment.merchantReference;
     const transaction = await findPayment(db, key, legacyPaymentReference(key));
     if (!transaction) return null;
     if (transaction.status !== 'Pending') return paymentResult(transaction);
-    return paymentResult(await settleWonyaPayment(transaction, payment || await getWonyaPayment(id)));
+    const latest = payment || await getWonyaPayment(id);
+    if ((expectedStatus === 'successful' && latest.status !== 'successful') ||
+        (expectedStatus === 'failed' && !isFailedStatus(latest.status))) {
+        throw new Error('Statut du callback non confirmé par la consultation.');
+    }
+    return paymentResult(await settleWonyaPayment(transaction, latest));
 }
