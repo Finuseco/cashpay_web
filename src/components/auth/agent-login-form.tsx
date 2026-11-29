@@ -29,7 +29,6 @@ import { findUserForLogin, verifyAgentPin } from "@/lib/actions/auth.actions";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import type { Seller, Session } from "@/lib/types";
-import Cookies from "js-cookie";
 
 
 const entrepreneurSchema = z.object({
@@ -62,7 +61,7 @@ export function AgentLoginForm() {
 
   async function onEntrepreneurSubmit(values: z.infer<typeof entrepreneurSchema>) {
     const result = await findUserForLogin(values.walletId);
-    if (result.success) {
+    if (result.success === true) {
         router.push(`/agent/verify-otp?userId=${result.userId}`);
     } else {
         openAlert({ variant: "error", title: "Échec de la connexion", description: result.error || "Utilisateur non trouvé." });
@@ -72,17 +71,8 @@ export function AgentLoginForm() {
   async function onWorkerSubmit(values: z.infer<typeof workerSchema>) {
     const result = await verifyAgentPin(values.phone, values.pin);
     
-    if (result.success && result.user && result.token) {
-        const session = { 
-            loggedInAt: Date.now(), 
-            role: 'agent',
-            user: result.user
-        };
-        localStorage.setItem('session', JSON.stringify(session));
-        Cookies.set('cashpay-token', result.token, { expires: 7, secure: true, sameSite: 'strict' });
-        localStorage.setItem('cashpay-user-profile', JSON.stringify(result.user));
-
-        router.push("/agent/dashboard");
+    if (result.success === true) {
+        router.push(`/agent/verify-otp?userId=${encodeURIComponent(result.userId)}`);
     } else {
         openAlert({ variant: "error", title: "Échec de la connexion", description: result.error || 'Identifiants incorrects.' });
     }

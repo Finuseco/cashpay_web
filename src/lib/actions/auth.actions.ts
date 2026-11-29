@@ -1,6 +1,7 @@
 'use server';
 
-import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
+import { verifyPhoneAndIssueRegistrationProof, consumeRegistrationProof, REGISTRATION_PROOF_REQUIRED, safeRegistrationUser } from '@/lib/registration-proof';
+import { clearOtpFailures, otpLocked, OTP_LOCKED, recordOtpFailure } from '@/lib/otp-guard';
 import { blockedAccountMessage } from '@/lib/account-status';
 
 import type { User } from '../types';
@@ -24,6 +25,10 @@ import type { PoolClient } from 'pg';
 /**
  * Fonction de connexion par email/mot de passe (utilisée par le backoffice)
  */
+export async function hasWalletSession() {
+    return Boolean(verifyToken(cookies().get('cashpay-token')?.value || ''));
+}
+
 export async function login(prevState: any, formData: FormData) {
   const email = formData.get('email') as string;
   const password = formData.get('password') as string;
@@ -38,10 +43,9 @@ export async function login(prevState: any, formData: FormData) {
     const blockMessage = blockedAccountMessage(user);
     if (blockMessage) return { message: blockMessage };
 
-    const token = generateToken(user);
-    cookies().set('cashpay-token', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 60 * 60 * 24 * 30 });
-
-    return { message: 'success', role: user.role.toLowerCase() };
+    const challenge = await sendOtp(user.id, 'sms');
+    if (!challenge.success) return { message: 'Impossible d’envoyer le code de connexion.' };
+    return { message: 'otp_required', userId: user.id, walletId: user.id_wallet };
   } catch (e) {
     return { message: 'Une erreur est survenue' };
   }
@@ -66,11 +70,10 @@ async function generateUniqueWalletId(agencyPrefix: string, connection: PoolClie
 
 
 function generatePin(): string {
-    return Math.floor(1000 + Math.random() * 9000).toString();
+    return crypto.randomInt(1000, 10000).toString();
 }
 
-export async function registerUser(data: any): Promise<{ success: true; id_wallet: string; token: string; user: User } | { success: false; error: string; }> {
-    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
+export async function registerUser(data: any): Promise<{ success: true; id_wallet: string; user: User } | { success: false; error: string; }> {
     const { ...formData } = data;
 
     if (!formData.phone || !formData.countryCode || !formData.country) {
@@ -86,6 +89,10 @@ export async function registerUser(data: any): Promise<{ success: true; id_walle
 
     try {
         await connection.query('BEGIN');
+        if (!(await consumeRegistrationProof(connection, formData.phone))) {
+            await connection.query('ROLLBACK');
+            return { success: false, error: REGISTRATION_PROOF_REQUIRED };
+        }
 
         if (formData.phone) {
             const { rows: phoneRows } = await connection.query('SELECT id FROM users WHERE phone = $1::text', [formData.phone]);
@@ -229,7 +236,6 @@ export async function registerUser(data: any): Promise<{ success: true; id_walle
 
         const { rows: createdUserRows } = await connection.query('SELECT * FROM users WHERE id = $1::integer', [userId]);
 
-        const token = generateToken({ id: userId, id_wallet, role });
         const finalUserObject: User = formatUser(createdUserRows[0]);
 
         await connection.query('COMMIT');
@@ -267,7 +273,7 @@ export async function registerUser(data: any): Promise<{ success: true; id_walle
             }
         }
 
-        return { success: true, id_wallet, token, user: finalUserObject };
+        return { success: true, id_wallet, user: safeRegistrationUser(finalUserObject) };
     } catch (error: any) {
         await connection.query('ROLLBACK');
         if (error.code === '23505') { // PostgreSQL unique violation
@@ -320,18 +326,26 @@ export async function findUserForLogin(walletId: string): Promise<{ success: tru
 
 
 export async function verifyOtp(userId: number, otp: string): Promise<{ success: true; user?: User; token?: string } | { success: false; error: string }> {
+    const purpose = 'login';
+    if (!Number.isSafeInteger(userId) || userId < 1) return { success: false, error: 'Code invalide.' };
     const connection = await db.getConnection();
     try {
         await connection.query('BEGIN');
+        const subject = String(userId);
+        if (await otpLocked(connection, purpose, subject)) {
+            await connection.query('ROLLBACK');
+            return { success: false, error: OTP_LOCKED };
+        }
 
         const { rows: otpRows } = await connection.query(
-            `SELECT id FROM otps WHERE user_id = $1::integer AND code = $2::text AND used = false AND expires_at > NOW() FOR UPDATE`,
-            [userId, otp]
+            `SELECT id FROM otps WHERE user_id = $1::integer AND code = $2::text AND type = $3 AND used = false AND expires_at > NOW() FOR UPDATE`,
+            [userId, otp, purpose]
         );
 
         if (otpRows.length === 0) {
-            await connection.query('ROLLBACK');
-            return { success: false, error: "Le code de vérification est invalide ou a expiré." };
+            const error = await recordOtpFailure(connection, purpose, subject);
+            await connection.query('COMMIT');
+            return { success: false, error };
         }
 
         await connection.query(`UPDATE otps SET used = true WHERE id = $1::integer`, [otpRows[0].id]);
@@ -343,15 +357,19 @@ export async function verifyOtp(userId: number, otp: string): Promise<{ success:
 
         const accountBlock = blockedAccountMessage(userRows[0]);
         if (accountBlock) { await connection.query('ROLLBACK'); return { success: false, error: accountBlock }; }
+        await clearOtpFailures(connection, purpose, subject);
         await connection.query('COMMIT');
 
         const user = userRows[0];
         const blockMessage = blockedAccountMessage(user);
         if (blockMessage) return { success: false, error: blockMessage };
         const token = generateToken(user as User);
+        cookies().set('cashpay-token', token, {
+            httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 60 * 60 * 24 * 30,
+        });
         logUserSessionAndNotify(user).catch(console.error);
 
-        return { success: true, user: formatUser(user), token };
+        return { success: true, user: safeRegistrationUser(formatUser(user)), token };
 
     } catch (error: any) {
         await connection.query('ROLLBACK');
@@ -365,27 +383,9 @@ export async function verifyOtp(userId: number, otp: string): Promise<{ success:
 type SendOtpSuccess = { success: true; error: null };
 type SendOtpError = { success: false; error: string };
 
-export async function verifyRegistrationOtp(phone: string, otp: string): Promise<{ success: true; error: null } | { success: false; error: string }> {
-     try {
-        const { rows: otpRows } = await db.query(
-            `SELECT id FROM registration_otps WHERE destination = $1::text AND code = $2::text AND used = false AND expires_at > NOW()`,
-            [phone, otp]
-        );
-
-        if (otpRows.length === 0) {
-            return { success: false, error: "Le code de vérification est invalide ou a expiré." };
-        }
-
-        await db.query(`UPDATE registration_otps SET used = true WHERE id = $1::integer`, [otpRows[0].id]);
-
-        return { success: true, error: null };
-
-    } catch (error) {
-        const dbError = await handleDbError(error, 'verifying registration OTP');
-        return { success: false, error: dbError.error || "Une erreur est survenue lors de la vérification du code." };
-    }
+export async function verifyRegistrationOtp(phone: string, otp: string) {
+    return verifyPhoneAndIssueRegistrationProof(phone, otp);
 }
-
 
 export async function sendAndStoreOtp(userId: number, type: string, channel: 'sms' | 'email' | 'whatsapp' | 'in-app') : Promise<{success: true, message: string, destination: string, userId: number } | {success: false, error?: string, userId?: number}> {
     const otp = crypto.randomInt(100000, 1000000).toString();
@@ -479,11 +479,17 @@ export async function sendOtp(userId: number, method: 'sms' | 'email' | 'whatsap
 }
 
 export async function sendRegistrationOtp(destination: string, channel: 'sms' | 'whatsapp' = 'sms'): Promise<SendOtpSuccess | SendOtpError> {
-    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
     const otp = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
     try {
+        if (!/^\+?\d{8,15}$/.test(destination)) return { success: false, error: 'Numéro invalide.' };
+        const subject = destination.replace(/^\+/, '');
+        const { rows } = await db.query(
+            `SELECT 1 FROM cashpay_otp_attempts WHERE scope = 'registration-phone'
+             AND subject = $1 AND failures >= 3 AND expires_at > NOW()`, [subject]
+        );
+        if (rows.length) return { success: false, error: OTP_LOCKED };
         await db.query('INSERT INTO registration_otps (destination, code, expires_at) VALUES ($1::text, $2::text, $3::timestamp)', [destination, otp, expiresAt]);
         const message = `Bienvenue chez CashPay ! Votre code de vérification est : ${otp}. Ne le partagez pas.`;
 
@@ -511,7 +517,7 @@ export async function sendRegistrationOtp(destination: string, channel: 'sms' | 
 }
 
 
-export async function verifyAgentPin(phone: string, pin: string): Promise<{ success: true; user: User; token: string; } | { success: false, error: string }> {
+export async function verifyAgentPin(phone: string, pin: string): Promise<{ success: true; userId: number; } | { success: false, error: string }> {
     try {
         const { rows } = await db.query('SELECT * FROM users WHERE phone LIKE $1::text AND role IN ($2, $3, $4)', [`%${phone.slice(-9)}`, 'Agent', 'Seller', 'Admin']);
 
@@ -528,11 +534,9 @@ export async function verifyAgentPin(phone: string, pin: string): Promise<{ succ
 
         const blockMessage = blockedAccountMessage(user);
         if (blockMessage) return { success: false, error: blockMessage };
-        const token = generateToken(user as User);
-
-        await logUserSessionAndNotify(user);
-
-        return { success: true, user: formatUser(user), token };
+        const challenge = await sendOtp(user.id, 'sms');
+        if (!challenge.success) return { success: false, error: 'Impossible d’envoyer le code de connexion.' };
+        return { success: true, userId: user.id };
 
     } catch (error) {
         const dbError = await handleDbError(error, 'verifying agent PIN');
@@ -594,6 +598,11 @@ export async function verifyCurrentUserPin(pin: string): Promise<{ success: bool
 
 
 export async function verifyPinAndCreateSession(userId: number, pin: string): Promise<{ success: true; user: User } | { success: false, error: string }> {
+    const session = verifyToken(cookies().get('cashpay-token')?.value || '');
+    if (!session || session.id !== userId) {
+        return { success: false, error: 'Connecte-toi avec un code OTP avant de vérifier ton PIN.' };
+    }
+
     const verification = await verifyUserPin(userId, pin);
     if (!verification.success) {
         return { success: false, error: verification.error || 'PIN verification failed' };

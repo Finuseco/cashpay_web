@@ -1,4 +1,4 @@
-import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
+import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 
 'use server';
 
@@ -23,8 +23,9 @@ const clientRegisterSchema = z.object({
 });
 
 export async function POST(request: Request) {
-    if (!accountCreationEnabled()) {
-        return NextResponse.json({ success: false, error: REGISTRATION_CLOSED_MESSAGE }, { status: 403 });
+    const actor = await getAuthenticatedUser();
+    if (!actor || actor.role !== 'Agent' || String(actor.status).toLowerCase() !== 'active') {
+        return NextResponse.json({ success: false, error: 'Accès refusé.' }, { status: 403 });
     }
   const connection = await db.getConnection();
   try {

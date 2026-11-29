@@ -1,4 +1,4 @@
-import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
+import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
@@ -47,8 +47,9 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-    if (!accountCreationEnabled()) {
-        return NextResponse.json({ success: false, error: REGISTRATION_CLOSED_MESSAGE }, { status: 403 });
+    const actor = await getAuthenticatedUser();
+    if (!actor || actor.role !== 'Admin' || String(actor.status).toLowerCase() !== 'active') {
+        return NextResponse.json({ success: false, error: 'Accès refusé.' }, { status: 403 });
     }
   const connection = await db.getConnection();
   try {

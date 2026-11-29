@@ -3,7 +3,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import Cookies from 'js-cookie';
+import { hasWalletSession } from '@/lib/actions/auth.actions';
 import { Button } from '@/components/ui/button';
 import { Home, LogIn, Frown } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
@@ -14,9 +14,8 @@ export default function NotFoundPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const token = Cookies.get('cashpay-token');
-    setIsLoggedIn(!!token);
-    setIsLoading(false);
+    void hasWalletSession().then(setIsLoggedIn).catch(() => setIsLoggedIn(false))
+      .finally(() => setIsLoading(false));
   }, []);
 
   return (

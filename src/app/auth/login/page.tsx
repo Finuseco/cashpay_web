@@ -15,16 +15,8 @@ export default function LoginPage() {
   const router = useRouter();
 
   useEffect(() => {
-    if (state?.message === 'success') {
-      // Redirigez en fonction du rôle.
-      // Dans une application réelle, la gestion des sessions serait plus complexe.
-      if (state.role === 'admin') {
-        router.push('/admin/dashboard');
-      } else if (state.role === 'cashier') {
-        router.push('/cashier/dashboard');
-      } else {
-        router.push('/');
-      }
+    if (state?.message === 'otp_required' && state.userId && state.walletId) {
+      router.push(`/verify-otp?userId=${encodeURIComponent(state.userId)}&walletId=${encodeURIComponent(state.walletId)}`);
     }
   }, [state, router]);
 
@@ -53,7 +45,7 @@ export default function LoginPage() {
               <Label htmlFor="password">Mot de passe</Label>
               <Input id="password" type="password" name="password" required />
             </div>
-            {state?.message && state.message !== 'success' && (
+            {state?.message && state.message !== 'otp_required' && (
               <p className="text-sm text-destructive">{state.message}</p>
             )}
             <LoginButton />

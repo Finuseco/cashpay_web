@@ -27,7 +27,6 @@ import { Logo } from "@/components/logo";
 import { useAlertDialog } from "@/hooks/use-alert-dialog";
 import { verifyOtp, sendOtp } from "@/lib/actions/auth.actions";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
-import Cookies from "js-cookie";
 import { Loader2 } from "lucide-react";
 import { Skeleton } from "../ui/skeleton";
 import type { User } from "@/lib/types";
@@ -64,7 +63,6 @@ export function OtpForm({ userId, contact, channel, redirectTo = "/auth-check" }
 
     if (result.success && result.user && result.token) {
         if (typeof window !== 'undefined') {
-            Cookies.set('cashpay-token', result.token, { expires: 7, secure: true, sameSite: 'strict' });
             localStorage.setItem('cashpay-user-profile', JSON.stringify(result.user));
         }
 

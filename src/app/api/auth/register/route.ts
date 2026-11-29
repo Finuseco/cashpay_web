@@ -1,12 +1,8 @@
-import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
 import { NextRequest, NextResponse } from 'next/server';
 import { sendRegistrationOtp } from '@/lib/actions/auth.actions';
 import { countries } from '@/lib/countries';
 
 export async function POST(request: NextRequest) {
-    if (!accountCreationEnabled()) {
-        return NextResponse.json({ success: false, error: REGISTRATION_CLOSED_MESSAGE }, { status: 403 });
-    }
     try {
         const body = await request.json();
         const phone = typeof body.phone === 'string' ? body.phone.trim() : '';

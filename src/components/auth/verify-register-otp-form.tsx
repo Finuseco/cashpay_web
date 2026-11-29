@@ -78,7 +78,7 @@ export function VerifyRegisterOtpForm() {
         return;
     }
     
-    const destinationUrl = `/complete-profile?phone=${encodeURIComponent(phone)}&country=${encodeURIComponent(country)}&countryName=${encodeURIComponent(countryName)}${province ? `&province=${encodeURIComponent(province)}` : ''}${referralCode ? `&ref=${referralCode}` : ''}&lang=${language}`;
+    const destinationUrl = `/complete-profile?country=${encodeURIComponent(country)}&countryName=${encodeURIComponent(countryName)}${province ? `&province=${encodeURIComponent(province)}` : ''}${referralCode ? `&ref=${encodeURIComponent(referralCode)}` : ''}&lang=${encodeURIComponent(language)}`;
     router.push(destinationUrl);
   }
   

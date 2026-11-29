@@ -30,7 +30,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import type { User as UserType } from "@/lib/types";
 import { Logo } from "../logo";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
-import { verifyPinAndCreateSession, logout, verifyAgentPin, sendOtp, resetPinWithOtp } from "@/lib/actions/auth.actions";
+import { verifyPinAndCreateSession, logout, sendOtp, resetPinWithOtp } from "@/lib/actions/auth.actions";
 import { Skeleton } from "../ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Alert, AlertTitle, AlertDescription } from "../ui/alert";
@@ -95,9 +95,7 @@ export function PinLockForm({ user, isAgentFlow = false, onSuccess, portalLogo }
     
     setIsLoading(true);
 
-    const result = isAgentFlow && user.phone
-        ? await verifyAgentPin(user.phone, values.pin)
-        : await verifyPinAndCreateSession(user.id, values.pin);
+    const result = await verifyPinAndCreateSession(user.id, values.pin);
     
     if (result.success) {
         if (typeof window !== "undefined") {

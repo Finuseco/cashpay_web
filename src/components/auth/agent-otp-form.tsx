@@ -28,7 +28,6 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp
 import { useEffect, useState } from "react";
 import { Skeleton } from "../ui/skeleton";
 import { Loader2 } from "lucide-react";
-import Cookies from "js-cookie";
 
 const formSchema = z.object({
   otp: z.string().min(6, "Your one-time password must be 6 characters."),
@@ -68,14 +67,13 @@ export function AgentOtpForm() {
     setIsLoading(true);
     const result = await verifyOtp(Number(userId), values.otp);
 
-    if (result.success && result.user && result.token && (result.user.role === 'Agent' || result.user.role === 'Admin')) {
+    if (result.success && result.user && result.token && ['Agent', 'Admin', 'Seller'].includes(result.user.role)) {
         const session = { loggedInAt: Date.now(), role: 'agent', user: result.user };
         localStorage.setItem('session', JSON.stringify(session));
-        Cookies.set('cashpay-token', result.token, { expires: 7, secure: true, sameSite: 'strict' });
         localStorage.setItem('cashpay-user-profile', JSON.stringify(result.user));
         router.push(`/agent/auth-check`);
     } else {
-        openAlert({ variant: "error", title: "Verification Failed", description: result.error || "Cet utilisateur n'est pas un agent." });
+        openAlert({ variant: "error", title: "Verification Failed", description: result.success === false ? result.error : "Cet utilisateur n’est pas un agent." });
     }
     setIsLoading(false);
   }

@@ -1,6 +1,6 @@
 'use server';
 
-import { accountCreationEnabled, REGISTRATION_CLOSED_MESSAGE } from '@/lib/registration-policy';
+import { consumeRegistrationProof, REGISTRATION_PROOF_REQUIRED, safeRegistrationUser } from '@/lib/registration-proof';
 import { db } from '@/lib/db';
 import { handleDbError, saveBase64Image } from './helpers';
 import { formatUser } from '../utils';
@@ -47,7 +47,6 @@ export async function checkAvailability(type: 'email' | 'id_number', value: stri
 }
 
 export async function sendEmailOtp(email: string) {
-    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     
@@ -89,8 +88,7 @@ export async function verifyEmailOtp(email: string, otp: string) {
     }
 }
 
-export async function registerNewAccount(data: any): Promise<{ success: boolean; id_wallet?: string; token?: string; user?: User; error?: string }> {
-    if (!accountCreationEnabled()) return { success: false, error: REGISTRATION_CLOSED_MESSAGE };
+export async function registerNewAccount(data: any): Promise<{ success: boolean; id_wallet?: string; user?: User; error?: string }> {
     const { ...formData } = data;
     
     console.log("[Register Action] Starting registration for:", formData.email || formData.phone);
@@ -109,12 +107,16 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
     
     try {
         await connection.query('BEGIN');
+        if (!(await consumeRegistrationProof(connection, formData.phone))) {
+            await connection.query('ROLLBACK');
+            return { success: false, error: REGISTRATION_PROOF_REQUIRED };
+        }
 
         const sanitizedLang = (formData.language || 'fr').split('-')[0].toLowerCase().substring(0, 2);
 
         const agencyPrefix = `${countryInfo.code.toUpperCase()}01`;
         const id_wallet = await generateUniqueWalletId(agencyPrefix, connection);
-        const rawPin = Math.floor(1000 + Math.random() * 9000).toString();
+        const rawPin = crypto.randomInt(1000, 10000).toString();
         const pinHash = await bcrypt.hash(rawPin, 10);
         
         const profilePhotoPath = await saveBase64Image(formData.profile_photo, 'avatars', id_wallet);
@@ -201,7 +203,6 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
         await connection.query('COMMIT');
         
         const finalUser = formatUser({ ...newUserPayload, id: userId, created_at: new Date() });
-        const token = generateToken(finalUser);
 
         const welcomeMessage = `Bienvenue chez CashPay All! Votre ID portefeuille: ${id_wallet}. PIN provisoire: ${rawPin}. Changez-le rapidement.`;
         sendSms(formData.phone, welcomeMessage).catch(console.error);
@@ -227,13 +228,13 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
             }
         }
 
-        return { success: true, id_wallet, token, user: finalUser };
+        return { success: true, id_wallet, user: safeRegistrationUser(finalUser) };
 
     } catch (error: any) {
         if (connection) await connection.query('ROLLBACK');
         console.error("[Register Error]", error);
-        const dbError = handleDbError(error);
-        if (dbError) return dbError;
+        const dbError = await handleDbError(error, 'registering user');
+        if (dbError?.error) return { success: false, error: dbError.error };
         return { success: false, error: error.message || "Échec de l'enregistrement." };
     } finally {
         if (connection) connection.release();

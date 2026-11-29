@@ -278,13 +278,13 @@ export function RegistrationCertificate({ user }: { user: User }) {
                     </Button>
                     <Button 
                         onClick={() => {
-                            sessionStorage.setItem('pin-verified-session', 'true');
-                            router.push('/dashboard');
+                            sessionStorage.removeItem('pin-verified-session');
+                            router.push('/login');
                         }} 
                         className="h-16 px-12 text-xl font-black shadow-[0_0_30px_rgba(255,102,0,0.4)] rounded-2xl uppercase tracking-tighter" 
                         variant="gradient"
                     >
-                        Commencer <ArrowRight className="ml-2" />
+                        Se connecter avec mon ID portefeuille <ArrowRight className="ml-2" />
                     </Button>
                 </div>
             </div>
