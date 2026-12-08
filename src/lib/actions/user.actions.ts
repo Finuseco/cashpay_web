@@ -1,5 +1,6 @@
 'use server';
 
+import { isAgentRole } from '@/lib/roles';
 import { verifyPhoneAndIssueRegistrationProof, safeRegistrationUser } from '@/lib/registration-proof';
 import { clearOtpFailures, otpLocked, OTP_LOCKED, recordOtpFailure } from '@/lib/otp-guard';
 import { contactPhone, contactCandidates } from '@/lib/contact-phone';
@@ -47,7 +48,7 @@ function generatePin(): string {
 
 export async function registerUser(data: any): Promise<{ success: true; id_wallet: string; user: User } | { success: false; error: string; }> {
     const agent = await getAuthenticatedUser();
-    if (!agent || agent.role !== 'Agent' || String(agent.status).toLowerCase() !== 'active') {
+    if (!agent || !isAgentRole(agent.role) || String(agent.status).toLowerCase() !== 'active') {
         return { success: false, error: 'Création réservée aux agents actifs.' };
     }
     const assignedCountry = countries.find(country =>
@@ -453,7 +454,7 @@ export async function sendRegistrationOtp(destination: string, channel: 'sms' | 
 
 export async function verifyAgentPin(phone: string, pin: string): Promise<{ success: true; userId: number; } | { success: false, error: string }> {
     try {
-        const { rows } = await db.query('SELECT * FROM users WHERE phone LIKE $1 AND role IN ($2, $3, $4)', [`%${phone.slice(-9)}`, 'Agent', 'Seller', 'Admin']);
+        const { rows } = await db.query('SELECT * FROM users WHERE phone LIKE $1 AND role IN ($2, $3, $4, $5)', [`%${phone.slice(-9)}`, 'Agent', 'Seller', 'Admin', 'GlobalAgent']);
 
         if (rows.length === 0) {
             return { success: false, error: 'Numéro ou rôle invalide.' };
@@ -808,7 +809,7 @@ export async function findDeveloperByEmail(email: string): Promise<{ success: bo
         return { success: false, error: 'Email non fourni.' };
     }
     try {
-        const { rows } = await db.query('SELECT id FROM users WHERE email = $1 AND role IN ($2, $3)', [email, 'Agent', 'Admin']);
+        const { rows } = await db.query('SELECT id FROM users WHERE email = $1 AND role IN ($2, $3, $4)', [email, 'Agent', 'Admin', 'GlobalAgent']);
         if (rows.length === 0) {
             return { success: false, error: 'Aucun compte développeur trouvé pour cet e-mail.' };
         }
@@ -821,7 +822,7 @@ export async function findDeveloperByEmail(email: string): Promise<{ success: bo
 
 export async function loginDeveloper(email: string) {
     // This is now simplified. The full login flow will handle OTP.
-    const { rows } = await db.query('SELECT * FROM users WHERE email = $1 AND role IN ($2, $3)', [email, 'Agent', 'Admin']);
+    const { rows } = await db.query('SELECT * FROM users WHERE email = $1 AND role IN ($2, $3, $4)', [email, 'Agent', 'Admin', 'GlobalAgent']);
     if (rows.length === 0) {
         return { success: false, error: 'Aucun compte développeur trouvé pour cet e-mail.' };
     }
@@ -852,7 +853,7 @@ export async function getAuthenticatedDeveloper(): Promise<User | null> {
     if (!decodedPayload) return null;
 
     try {
-        const { rows } = await db.query('SELECT * FROM users WHERE id = $1 AND role IN ($2, $3)', [decodedPayload.id, 'Agent', 'Admin']);
+        const { rows } = await db.query('SELECT * FROM users WHERE id = $1 AND role IN ($2, $3, $4)', [decodedPayload.id, 'Agent', 'Admin', 'GlobalAgent']);
         if (rows.length === 0) return null;
         return formatUser(rows[0]);
     } catch (error) {

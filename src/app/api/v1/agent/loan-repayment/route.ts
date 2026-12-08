@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { calculateTransactionFee } from '@/lib/actions/wallet.actions';
@@ -222,7 +223,7 @@ export async function POST(
       .trim()
       .toLowerCase();
 
-    if (role !== 'agent') {
+    if (!isAgentRole(role)) {
       return errorResponse(
         'Un compte Agent est requis.',
         403

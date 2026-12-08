@@ -32,6 +32,7 @@ import { format, isPast } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { InternationalWalletInput } from '@/components/shared/international-wallet-input';
 import type { WalletInfo } from '@/lib/actions/wallet.actions';
+import { GlobalAgentsPanel } from '@/components/super-agent/global-agents-panel';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp';
 
 const promotionSchema = z.object({
@@ -176,6 +177,7 @@ export default function SubAgentsPage() {
                 <TabsList className="bg-zinc-800">
                     <TabsTrigger value="list"><ShieldCheck className="h-4 w-4 mr-2"/> Sous-Agents</TabsTrigger>
                     <TabsTrigger value="subscriptions"><Briefcase className="h-4 w-4 mr-2"/> État des Abonnements</TabsTrigger>
+                    {isNationalAdmin && <TabsTrigger value="global"><ShieldCheck className="h-4 w-4 mr-2"/> Agents globaux</TabsTrigger>}
                     <TabsTrigger value="audit"><History className="h-4 w-4 mr-2"/> Journal</TabsTrigger>
                 </TabsList>
 
@@ -260,6 +262,12 @@ export default function SubAgentsPage() {
                         </CardContent>
                     </Card>
                 </TabsContent>
+
+                {isNationalAdmin && superAgent && (
+                    <TabsContent value="global" className="mt-4">
+                        <GlobalAgentsPanel adminId={superAgent.id} country={superAgent.country} />
+                    </TabsContent>
+                )}
 
                 <TabsContent value="audit" className="mt-4">
                     <Card className="bg-zinc-800 border-zinc-700 text-white">

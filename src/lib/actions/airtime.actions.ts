@@ -2,6 +2,7 @@
 
 'use server';
 
+import { isAgentRole } from '@/lib/roles';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from './user.actions';
 import { assertManagedUser, countryIdentity } from '@/lib/super-agent-access';
@@ -19,7 +20,7 @@ import { countryToCode } from '../utils';
 export async function initiateClientAirtimePurchase(args: { clientWalletId: string; amount: number; agentName: string; }) {
   const { clientWalletId, amount, agentName } = args;
   const actor = await getAuthenticatedUser();
-  if (!actor || !['Agent','SuperAgent','SubSuperAgent','Admin'].includes(actor.role) || !Number.isFinite(amount) || amount <= 0) return { success: false, error: 'Session agent et montant valide requis.' };
+  if (!actor || !['Agent','GlobalAgent','SuperAgent','SubSuperAgent','Admin'].includes(actor.role) || !Number.isFinite(amount) || amount <= 0) return { success: false, error: 'Session agent et montant valide requis.' };
   console.log('--- Initiate Client Airtime Purchase ---');
 
   const client = await getUserFromDb({ walletId: clientWalletId });
@@ -27,7 +28,7 @@ export async function initiateClientAirtimePurchase(args: { clientWalletId: stri
     return { success: false, error: 'Client non trouvé.' };
   }
 
-  if (actor.role === 'Agent') {
+  if (isAgentRole(actor.role)) {
     if (!actor.country || !client.country || countryIdentity(actor.country) !== countryIdentity(client.country)) return { success: false, error: 'Client hors de votre pays.' };
   } else {
     try { await assertManagedUser(actor.id, client.id); } catch { return { success: false, error: 'Client hors de votre juridiction.' }; }
@@ -43,11 +44,11 @@ export async function confirmClientAirtimePurchase(args: { clientWalletId: strin
 
     console.log('--- Confirm Client Airtime Purchase ---');
     const actor = await getAuthenticatedUser();
-    if (!actor || !['Agent', 'SuperAgent', 'SubSuperAgent', 'Admin'].includes(actor.role)) return { success: false, error: 'Session agent requise.' };
+    if (!actor || !['Agent', 'GlobalAgent', 'SuperAgent', 'SubSuperAgent', 'Admin'].includes(actor.role)) return { success: false, error: 'Session agent requise.' };
     if (!Number.isFinite(amount) || amount <= 0 || !/^\d{6}$/.test(otp)) return { success: false, error: 'Montant ou code invalide.' };
     const client = await getUserFromDb({ walletId: clientWalletId });
     if (!client) return { success: false, error: 'Client non trouvé.' };
-    if (actor.role === 'Agent') {
+    if (isAgentRole(actor.role)) {
         if (!actor.country || !client.country || countryIdentity(actor.country) !== countryIdentity(client.country)) return { success: false, error: 'Client hors de votre pays.' };
     } else {
         try { await assertManagedUser(actor.id, client.id); } catch { return { success: false, error: 'Client hors de votre juridiction.' }; }

@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { CardTerminalError } from './service';
@@ -15,7 +16,7 @@ export async function agentRoute(
   try {
     const user: any = await getAuthenticatedUser();
     if (!user) return json({ success: false, error: 'Unauthorized' }, 401);
-    if (String(user.role).toLowerCase() !== 'agent' || String(user.status).toLowerCase() !== 'active') {
+    if (!isAgentRole(user.role) || String(user.status).toLowerCase() !== 'active') {
       return json({ success: false, error: 'Réservé aux agents actifs.' }, 403);
     }
     return await handler({ id: Number(user.id), id_wallet: user.id_wallet });

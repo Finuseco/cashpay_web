@@ -67,7 +67,7 @@ export function AgentOtpForm() {
     setIsLoading(true);
     const result = await verifyOtp(Number(userId), values.otp);
 
-    if (result.success && result.user && result.token && ['Agent', 'Admin', 'Seller'].includes(result.user.role)) {
+    if (result.success && result.user && result.token && ['Agent', 'GlobalAgent', 'Admin', 'Seller'].includes(result.user.role)) {
         const session = { loggedInAt: Date.now(), role: 'agent', user: result.user };
         localStorage.setItem('session', JSON.stringify(session));
         localStorage.setItem('cashpay-user-profile', JSON.stringify(result.user));

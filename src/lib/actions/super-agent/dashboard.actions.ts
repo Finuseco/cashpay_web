@@ -9,7 +9,7 @@ export async function getRegionalDashboard() {
     const queries = {
         users: `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE LOWER(u.status) = 'active')::int AS active,
             COUNT(*) FILTER (WHERE LOWER(u.status) IN ('suspended','blocked'))::int AS blocked,
-            COUNT(*) FILTER (WHERE u.role IN ('Agent','SubSuperAgent'))::int AS agents FROM users u WHERE ${scope.sql}`,
+            COUNT(*) FILTER (WHERE u.role IN ('Agent','GlobalAgent','SubSuperAgent'))::int AS agents FROM users u WHERE ${scope.sql}`,
         balances: `SELECT b.key AS currency, SUM(b.value::numeric)::text AS amount FROM wallets w JOIN users u ON u.id = w.user_id
             CROSS JOIN LATERAL jsonb_each_text(COALESCE(w.balances::jsonb, '{}'::jsonb)) b
             WHERE ${scope.sql} GROUP BY b.key ORDER BY b.key`,

@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { db } from '@/lib/db';
@@ -60,7 +61,7 @@ export async function GET() {
       );
     }
 
-    if (String((user as any).role || '').toLowerCase() !== 'agent') {
+    if (!isAgentRole((user as any).role)) {
       return NextResponse.json(
         {
           success: false,

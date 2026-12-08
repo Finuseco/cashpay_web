@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { executeCommissionClaim } from '@/lib/ussd/ussd.actions';
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (String((user as any).role || '').toLowerCase() !== 'agent') {
+    if (!isAgentRole((user as any).role)) {
       return NextResponse.json(
         {
           success: false,

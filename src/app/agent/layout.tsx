@@ -29,7 +29,7 @@ export default function AgentLayout({
   useEffect(() => {
     const checkSession = async () => {
         const fetchedUser = await getAuthenticatedUser();
-        if (!fetchedUser || (fetchedUser.role !== 'Agent' && fetchedUser.role !== 'Admin')) {
+        if (!fetchedUser || (fetchedUser.role !== 'Agent' && fetchedUser.role !== 'GlobalAgent' && fetchedUser.role !== 'Admin')) {
             openAlert({
                 title: 'Accès Non Autorisé',
                 description: "Vous n'avez pas les permissions nécessaires pour accéder à cette page. Veuillez vous connecter avec un compte agent.",
@@ -39,6 +39,13 @@ export default function AgentLayout({
             return;
         }
         setUser(fetchedUser);
+
+        // Agent global : permanent, aucun abonnement à renouveler.
+        if (fetchedUser.role === 'GlobalAgent') {
+            setSubscriptionStatus('active');
+            setIsLoading(false);
+            return;
+        }
 
         const sub = await getAgentSubscription(fetchedUser.id);
         if (sub && sub.status === 'active' && sub.current_period_end && new Date(sub.current_period_end) > new Date()) {

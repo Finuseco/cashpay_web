@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { getAgentProducts } from '@/lib/actions/agent.actions';
@@ -16,7 +17,7 @@ export async function GET(
       );
     }
 
-    if (String(user.role).toLowerCase() !== 'agent') {
+    if (!isAgentRole(user.role)) {
       return NextResponse.json(
         { success: false, error: 'Accès réservé aux agents.' },
         { status: 403 }

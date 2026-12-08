@@ -7,6 +7,7 @@ import { createTransaction } from '../transaction.actions';
 import { formatUser } from '@/lib/utils';
 import { logIntervention } from './utils';
 import * as bcrypt from 'bcryptjs';
+import { GLOBAL_AGENT_PERIOD_END } from '@/lib/roles';
 import { sendSms } from '@/services/sms';
 import { sendEmail } from '@/services/email';
 import { sendWhatsAppTextMessage } from '@/services/whatsapp';
@@ -296,5 +297,70 @@ export async function processTvSubscription(args: { requestId: number; adminId: 
     } catch (error: any) {
         await connection.query('ROLLBACK');
         return { success: false, error: error.message };
+    } finally { connection.release(); }
+}
+
+
+/** Agents globaux du pays : rôle permanent, sans abonnement. */
+export async function getCountryGlobalAgents(countryName: string) {
+    const scope = await regionalScope(countryName);
+    const { rows } = await db.query(`SELECT u.id, u.full_name, u.phone, u.id_wallet, u.country, u.status FROM users u WHERE ${scope.sql} AND u.role = 'GlobalAgent' ORDER BY u.full_name`, scope.values);
+    return rows;
+}
+
+async function assertNationalAdmin(adminId: number, pin: string, connection: any) {
+    const admin = await requireSuperAgent(adminId, connection);
+    if (admin.role === 'SubSuperAgent') throw new Error("Action réservée à l'administration nationale.");
+    const { rows } = await connection.query('SELECT pin_hash FROM users WHERE id = $1', [adminId]);
+    if (!rows.length || !(await bcrypt.compare(String(pin || ''), rows[0].pin_hash))) throw new Error('PIN admin incorrect.');
+}
+
+/**
+ * Nomme un Agent global : mêmes services qu'un agent, sans abonnement à renouveler.
+ * Une ligne agent_subscriptions « active » jusqu'en 2999 est créée afin que les vues
+ * existantes (Market JoJo, état des abonnements) le traitent comme un agent actif.
+ */
+export async function appointGlobalAgent(adminId: number, targetId: number, pin: string) {
+    const connection = await db.getConnection();
+    try {
+        await connection.query('BEGIN');
+        await assertManagedUser(adminId, targetId, connection);
+        await assertNationalAdmin(adminId, pin, connection);
+        const { rows } = await connection.query('SELECT role, status FROM users WHERE id = $1 FOR UPDATE', [targetId]);
+        if (!rows.length) throw new Error('Utilisateur introuvable.');
+        if (String(rows[0].status).toLowerCase() !== 'active') throw new Error('Le compte doit être actif.');
+        if (!['Client', 'Agent'].includes(rows[0].role)) throw new Error('Seul un compte Client ou Agent peut devenir Agent global.');
+        await connection.query("UPDATE users SET role = 'GlobalAgent' WHERE id = $1", [targetId]);
+        await connection.query(`
+            INSERT INTO agent_subscriptions (user_id, status, current_period_end, is_promo_period, auto_renew)
+            VALUES ($1, 'active', $2::timestamp, FALSE, FALSE)
+            ON CONFLICT (user_id) DO UPDATE SET status = 'active', current_period_end = EXCLUDED.current_period_end, is_promo_period = FALSE, auto_renew = FALSE, updated_at = NOW()
+        `, [targetId, GLOBAL_AGENT_PERIOD_END]);
+        await logIntervention(adminId, targetId, 'GLOBAL_AGENT_APPOINT', 'Nomination au rang Agent global (sans abonnement)', connection);
+        await connection.query('COMMIT');
+        return { success: true };
+    } catch (e: any) {
+        await connection.query('ROLLBACK');
+        return { success: false, error: e.message };
+    } finally { connection.release(); }
+}
+
+/** Retire le rang Agent global : retour au rôle Agent avec abonnement expiré (à renouveler). */
+export async function revokeGlobalAgent(adminId: number, targetId: number, pin: string) {
+    const connection = await db.getConnection();
+    try {
+        await connection.query('BEGIN');
+        await assertManagedUser(adminId, targetId, connection);
+        await assertNationalAdmin(adminId, pin, connection);
+        const { rows } = await connection.query('SELECT role FROM users WHERE id = $1 FOR UPDATE', [targetId]);
+        if (!rows.length || rows[0].role !== 'GlobalAgent') throw new Error('Ce compte n’est pas un Agent global.');
+        await connection.query("UPDATE users SET role = 'Agent' WHERE id = $1", [targetId]);
+        await connection.query("UPDATE agent_subscriptions SET status = 'expired', current_period_end = NOW(), updated_at = NOW() WHERE user_id = $1", [targetId]);
+        await logIntervention(adminId, targetId, 'GLOBAL_AGENT_REVOKE', 'Rang Agent global retiré', connection);
+        await connection.query('COMMIT');
+        return { success: true };
+    } catch (e: any) {
+        await connection.query('ROLLBACK');
+        return { success: false, error: e.message };
     } finally { connection.release(); }
 }

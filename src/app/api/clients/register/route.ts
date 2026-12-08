@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -21,7 +22,7 @@ const clientRegisterSchema = z.object({
 
 export async function POST(request: Request) {
     const actor = await getAuthenticatedUser();
-    if (!actor || actor.role !== 'Agent' || String(actor.status).toLowerCase() !== 'active') {
+    if (!actor || !isAgentRole(actor.role) || String(actor.status).toLowerCase() !== 'active') {
         return NextResponse.json({ success: false, error: 'Accès refusé.' }, { status: 403 });
     }
   const connection = await db.getConnection();

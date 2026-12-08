@@ -52,7 +52,7 @@ export function VerifyPinForm() {
       // Redirect based on role
       if(data.role === 'Admin' || data.role === 'Manager') {
         router.push('/admin');
-      } else if (data.role === 'Agent') {
+      } else if (((data.role === 'Agent' || data.role === 'GlobalAgent') || data.role === 'GlobalAgent')) {
         router.push('/agent/dashboard');
       } else {
         router.push('/dashboard');

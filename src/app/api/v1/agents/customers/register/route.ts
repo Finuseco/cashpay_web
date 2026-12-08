@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import {
     getAuthenticatedUser,
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        if (agent.role !== 'Agent') {
+        if (!isAgentRole(agent.role)) {
             return NextResponse.json(
                 {
                     success: false,
@@ -267,6 +268,8 @@ export async function POST(request: NextRequest) {
                         customer.country_code ||
                         agentCountry.code,
                     province: customer.province || province,
+                    role: 'Client',
+                    currency: agentCountry.currency_code || null,
                     created_at: customer.created_at || new Date().toISOString(),
                 },
                 referral: {

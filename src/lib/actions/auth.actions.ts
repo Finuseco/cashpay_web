@@ -519,7 +519,7 @@ export async function sendRegistrationOtp(destination: string, channel: 'sms' | 
 
 export async function verifyAgentPin(phone: string, pin: string): Promise<{ success: true; userId: number; } | { success: false, error: string }> {
     try {
-        const { rows } = await db.query('SELECT * FROM users WHERE phone LIKE $1::text AND role IN ($2, $3, $4)', [`%${phone.slice(-9)}`, 'Agent', 'Seller', 'Admin']);
+        const { rows } = await db.query('SELECT * FROM users WHERE phone LIKE $1::text AND role IN ($2, $3, $4, $5)', [`%${phone.slice(-9)}`, 'Agent', 'Seller', 'Admin', 'GlobalAgent']);
 
         if (rows.length === 0) {
             return { success: false, error: 'Numéro ou rôle invalide.' };

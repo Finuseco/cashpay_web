@@ -1,4 +1,5 @@
 'use server';
+import { isAgentRole } from '@/lib/roles';
 import {enterpriseFeeWaived} from '@/lib/enterprise/policy';
 
 import { generateReferenceCode } from '../utils';
@@ -55,7 +56,7 @@ export async function executeClientAgentWithdrawal(client:User,agentRef:string,a
   if(!agentInfo.success)return agentInfo;
 
   const role=String(agentInfo.role||'').trim().toLowerCase();
-  if(role!=='agent'){
+  if(!isAgentRole(role)){
     return {
       success:false,
       error:'Ce portefeuille n’est pas un portefeuille agent CashPay.'

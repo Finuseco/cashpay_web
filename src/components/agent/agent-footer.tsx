@@ -33,6 +33,7 @@ const moreItems = [
     { href: "/agent/deposit", icon: ArrowDownToLine, label: 'Dépôt' },
     { href: "/agent/withdraw", icon: ArrowUpFromLine, label: 'Retrait' },
     { href: "/agent/clients", icon: Users, label: 'Clients' },
+    { href: "/agent/credit-request", icon: Banknote, label: 'Crédit client' },
     { href: "/agent/commissions", icon: Percent, label: 'Commissions' },
     { href: "/agent/history", icon: History, label: 'Historique' },
     { href: "/agent/reports", icon: BarChart, label: 'Rapports' },

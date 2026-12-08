@@ -1,4 +1,5 @@
 'use server';
+import { isAgentRole } from '@/lib/roles';
 import { canonicalSale } from '@/lib/scanpay';
 
 import type { User, Product, Boutique, Seller, ProductVariation } from '@/lib/types';
@@ -826,13 +827,13 @@ export async function confirmSaleByCode(args: any): Promise<ActionResult> {
 
 async function agentTransferContext(senderWalletId: string, recipientWalletId: string, amount: number, currency: string) {
     const actor = await getAuthenticatedUser();
-    if (!actor || !['Agent', 'SuperAgent', 'SubSuperAgent', 'Admin'].includes(actor.role)) throw new Error('Session agent requise.');
+    if (!actor || !['Agent', 'GlobalAgent', 'SuperAgent', 'SubSuperAgent', 'Admin'].includes(actor.role)) throw new Error('Session agent requise.');
     if (!Number.isFinite(amount) || amount <= 0 || !/^[A-Z]{3,10}$/.test(currency)) throw new Error('Montant ou devise invalide.');
     const sender = await getUserFromDb({ walletId: senderWalletId });
     const recipient = await getUserFromDb({ walletId: recipientWalletId });
     if (!sender || !recipient || sender.id === recipient.id) throw new Error('Portefeuilles invalides.');
     if (String(sender.status).toLowerCase() !== 'active' || String(recipient.status).toLowerCase() !== 'active') throw new Error('Les comptes doivent être actifs.');
-    if (actor.role === 'Agent') {
+    if (isAgentRole(actor.role)) {
         if (!actor.country || !sender.country || countryIdentity(actor.country) !== countryIdentity(sender.country)
             || ['Admin','SuperAgent','SubSuperAgent'].includes(sender.role)) throw new Error('Compte émetteur hors de votre juridiction.');
     } else await assertManagedUser(actor.id, sender.id);

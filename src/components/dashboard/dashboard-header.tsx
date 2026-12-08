@@ -134,7 +134,7 @@ export function DashboardHeader({ user, currencies, cards, children, pageTitle }
     router.push('/login');
   };
 
-  const isAgent = user?.role === 'Agent' || user?.role === 'Admin';
+  const isAgent = user?.role === 'Agent' || user?.role === 'GlobalAgent' || user?.role === 'Admin';
   // Updated to include SubSuperAgent
   const isSuperAgent = user?.role === 'SuperAgent' || user?.role === 'SubSuperAgent' || user?.role === 'Admin';
   

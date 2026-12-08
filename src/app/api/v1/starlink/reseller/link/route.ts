@@ -1,4 +1,5 @@
 
+import { isAgentRole } from '@/lib/roles';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { linkStarlinkResellerAccount } from '@/lib/actions/starlink.actions';
@@ -9,7 +10,7 @@ export async function POST(request: Request) {
     if (!security.isValid) return NextResponse.json({ success: false, error: security.error }, { status: 401 });
 
     const user = await getAuthenticatedUser();
-    if (!user || user.role !== 'Agent' && user.role !== 'Admin') {
+    if (!user || !isAgentRole(user.role) && user.role !== 'Admin') {
         return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 403 });
     }
 

@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import {
@@ -91,9 +92,7 @@ async function getClient(clientRef: string) {
   }
 
   if (
-    String(clientInfo.role || '')
-      .trim()
-      .toLowerCase() === 'agent'
+    isAgentRole(clientInfo.role)
   ) {
     return {
       success: false,
@@ -128,7 +127,7 @@ export async function POST(req: NextRequest) {
       .trim()
       .toLowerCase();
 
-    if (role !== 'agent') {
+    if (!isAgentRole(role)) {
       return errorResponse(
         'Un compte Agent est requis.',
         403

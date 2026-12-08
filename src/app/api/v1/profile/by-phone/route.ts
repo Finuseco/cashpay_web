@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { contactPhone, contactCandidates } from '@/lib/contact-phone';
@@ -103,7 +104,7 @@ export async function GET(request: NextRequest) {
 
         let boutiques: any[] = [];
 
-        if (String(user.role || '').toLowerCase() === 'agent') {
+        if (isAgentRole(user.role)) {
             try {
                 boutiques = await getAgentBoutiques(userId);
             } catch {

@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import {
@@ -27,7 +28,7 @@ export async function GET(
       );
     }
 
-    if (String(user.role).trim().toLowerCase() !== 'agent') {
+    if (!isAgentRole(user.role)) {
       return NextResponse.json(
         { success: false, error: 'Accès réservé aux agents.' },
         { status: 403 }
@@ -75,7 +76,7 @@ export async function PUT(
       );
     }
 
-    if (String(user.role).trim().toLowerCase() !== 'agent') {
+    if (!isAgentRole(user.role)) {
       return NextResponse.json(
         { success: false, error: 'Accès réservé aux agents.' },
         { status: 403 }
@@ -375,7 +376,7 @@ export async function DELETE(
       );
     }
 
-    if (String(user.role).trim().toLowerCase() !== 'agent') {
+    if (!isAgentRole(user.role)) {
       return NextResponse.json(
         { success: false, error: 'Accès réservé aux agents.' },
         { status: 403 }

@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import {beginPinChange,preparePin,finishPinChange,agentOffers,activateAgent} from './account-settings';
 import {tvQuote} from './tv-quote';
 import crypto from 'crypto';
@@ -65,7 +66,7 @@ async function ussdExplicitChannelAlert(u:any,channel:'sms'|'whatsapp'|'email',s
 }
 
 const langOf=(v:any):Lang=>v==='en'?'en':'fr';
-const isAgent=(u:User)=>['agent','superagent','admin'].includes(String((u as any).role||'').toLowerCase());
+const isAgent=(u:User)=>['agent','globalagent','superagent','admin'].includes(String((u as any).role||'').toLowerCase());
 const blocked=(s:any)=>['disabled','suspended','blocked','inactive','banned'].includes(String(s||'').toLowerCase());
 const tz=(c:any)=>({CD:'Africa/Kinshasa',CG:'Africa/Brazzaville',CM:'Africa/Douala',CI:'Africa/Abidjan',BJ:'Africa/Porto-Novo',AO:'Africa/Luanda',RW:'Africa/Kigali'} as any)[c?.code]||'Africa/Kinshasa';
 const greeting=(l:Lang,n:string,c:any)=>{const h=Number(new Intl.DateTimeFormat('en-US',{hour:'2-digit',hour12:false,timeZone:tz(c)}).format(new Date()));const fr=h<5||h>=22?'Bonne nuit':h<12?'Bonjour':h<18?'Bon après-midi':'Bonsoir';const en=h<5||h>=22?'Good night':h<12?'Good morning':h<18?'Good afternoon':'Good evening';return `${l==='fr'?fr:en}, ${n}.`;};
@@ -140,7 +141,7 @@ async function clientAgentId(u:any,s:Session,i:string,d:any,l:Lang){
   if(!a.success)return `CON ${l==='fr'?'Agent introuvable.':'Agent not found.'}`;
 
   const role=String(a.role||'').trim().toLowerCase();
-  if(role!=='agent'){
+  if(!isAgentRole(role)){
     return `CON ${l==='fr'?'Ce portefeuille n’est pas un portefeuille agent CashPay.':'This wallet is not a CashPay agent wallet.'}`;
   }
 

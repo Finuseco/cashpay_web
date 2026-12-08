@@ -1,3 +1,4 @@
+import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 
@@ -289,7 +290,7 @@ async function verifyAgent(
       LEFT JOIN boutiques b
         ON b.agent_id = u.id
       WHERE u.id = $1::integer
-        AND LOWER(COALESCE(u.role, '')) = 'agent'
+        AND LOWER(COALESCE(u.role, '')) IN ('agent','globalagent')
       LIMIT 1
     `,
     [agentUserId]
@@ -388,7 +389,7 @@ export async function POST(
         operationType ===
         'client_withdraw'
       ) {
-        if (targetRole !== 'agent') {
+        if (!isAgentRole(targetRole)) {
           return errorResponse(
             'Ce portefeuille n’est pas un portefeuille agent CashPay.'
           );
@@ -441,14 +442,14 @@ export async function POST(
             .trim()
             .toLowerCase();
 
-        if (callerRole !== 'agent') {
+        if (!isAgentRole(callerRole)) {
           return errorResponse(
             'Un compte Agent est requis.',
             403
           );
         }
 
-        if (targetRole === 'agent') {
+        if (isAgentRole(targetRole)) {
           return errorResponse(
             'Le portefeuille indiqué appartient à un agent.'
           );
