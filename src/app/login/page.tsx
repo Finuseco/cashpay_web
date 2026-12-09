@@ -10,7 +10,7 @@ import type { LucideProps } from "lucide-react";
 import Image from "next/image";
 
 const APK_DOWNLOAD_URL =
-  "https://drive.google.com/file/d/13Ucg3V8TUELPb4oyZtcbt8I4WpaqDwDh/view?usp=drivesdk";
+  "https://github.com/Finuseco/Wallet_best/releases/download/apk-5/WalletBest-c968c48.apk";
 
 const ConnectivityLink = ({
   href,
