@@ -3,6 +3,7 @@ import { isMobileMoneyReference } from '@/lib/payments/public-mobile-money';
 import { MOBILE_MONEY_PAYOUT_MINIMUM } from '@/lib/payments/mobile-money-limits';
 import { isRdc } from '@/lib/payments/rdc';
 import { verifyUserPin } from '@/lib/actions/user.actions';
+import { isCurrencyAllowedForCountry } from '@/lib/currency-policy';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -47,7 +48,7 @@ export async function GET(request: NextRequest) {
       return json({ success: false, error: 'Montant invalide.' }, 400);
     }
 
-    if (!['USD', 'EUR', 'CDF'].includes(currency)) {
+    if (!isCurrencyAllowedForCountry(currency, user.country)) {
       return json({ success: false, error: 'Devise non supportée.' }, 400);
     }
 
@@ -131,7 +132,7 @@ export async function POST(request: NextRequest) {
       return json({ success: false, error: 'Montant invalide.' }, 400);
     }
 
-    if (!['USD', 'EUR', 'CDF'].includes(currency)) {
+    if (!isCurrencyAllowedForCountry(currency, user.country)) {
       return json({ success: false, error: 'Devise non supportée.' }, 400);
     }
 

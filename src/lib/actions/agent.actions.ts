@@ -1123,7 +1123,7 @@ async function verifyClientWithdrawalOtp(
     }
 }
 
-export async function confirmWithdrawal(args: { agent: User, clientWalletId: string, amount: number, currency: 'USD' | 'EUR' | 'CDF', code: string, method: 'otp' | 'pin' }) {
+export async function confirmWithdrawal(args: { agent: User, clientWalletId: string, amount: number, currency: string, code: string, method: 'otp' | 'pin' }) {
     const { agent: partialAgent, clientWalletId, amount, currency, code, method } = args;
     const client = await getUserFromDb({ walletId: clientWalletId });
     if (!client) return { success: false, error: 'Client non trouvé.' };

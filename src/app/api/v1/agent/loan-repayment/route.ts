@@ -1,3 +1,4 @@
+import { isCurrencyAllowedForCountry } from '@/lib/currency-policy';
 import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
@@ -10,9 +11,8 @@ import {
   repayLoanByAgent,
 } from '@/lib/actions/loan.actions';
 
-const CURRENCIES = ['USD', 'EUR', 'CDF'] as const;
 
-type Currency = (typeof CURRENCIES)[number];
+type Currency = string;
 
 type LoanOperation = {
   v: 1;
@@ -546,8 +546,9 @@ export async function POST(
         money(body?.amount);
 
       if (
-        !CURRENCIES.includes(
-          currency
+        !isCurrencyAllowedForCountry(
+          currency,
+          (user as any)?.country
         )
       ) {
         return errorResponse(

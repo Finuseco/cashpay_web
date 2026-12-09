@@ -1,3 +1,4 @@
+import { isCurrencyAllowedForCountry } from '@/lib/currency-policy';
 import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
@@ -18,9 +19,8 @@ import {
 
 import { db } from '@/lib/db';
 
-const CURRENCIES = ['USD', 'EUR', 'CDF'] as const;
 
-type Currency = (typeof CURRENCIES)[number];
+type Currency = string;
 
 type OperationType =
   | 'client_withdraw'
@@ -639,13 +639,15 @@ export async function POST(
       const amount =
         money(body?.amount);
 
+      // USD, EUR et la devise nationale du pays de l'agent (aucun CDF imposé).
       if (
-        !CURRENCIES.includes(
-          currency
+        !isCurrencyAllowedForCountry(
+          currency,
+          (user as any)?.country
         )
       ) {
         return errorResponse(
-          'Devise invalide.'
+          'Devise invalide pour votre pays.'
         );
       }
 

@@ -23,7 +23,7 @@ interface IntlClaimArgs {
     senderCountry: string;
     amount: number;
     currency: string;
-    receiveInCurrency: 'USD' | 'EUR' | 'CDF';
+    receiveInCurrency: string;
 }
 
 export async function submitTransferClaim(args: IntlClaimArgs): Promise<{ success: boolean; error?: string }> {
@@ -105,7 +105,7 @@ export async function requestInternationalTransfer(args: IntlSendArgs): Promise<
             user,
             typeCode: 'INTL_SEND',
             amount: totalDebit,
-            currency: currency as 'USD' | 'EUR' | 'CDF',
+            currency,
             description: `Envoi ${provider} à ${recipientName}, ${recipientCountry}`,
             metadata: { provider, recipientName, recipientCountry, amount, fee }
         });
