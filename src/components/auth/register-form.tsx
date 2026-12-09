@@ -42,9 +42,10 @@ import { LanguageSwitcher } from "@/components/ui/language-switcher";
 const formSchema = z.object({
   country: z.string({ required_error: "Veuillez sélectionner un pays." }),
   phone: z.string().min(9, 'Le numéro de téléphone est requis.'),
-  preferred_otp_channel: z.enum(['sms', 'whatsapp'], { required_error: "Veuillez choisir où recevoir le code." }),
+  preferred_otp_channel: z.enum(['sms', 'whatsapp', 'email'], { required_error: "Veuillez choisir où recevoir le code." }),
+  email: z.string().optional(),
   language: z.string({ required_error: "Veuillez sélectionner votre langue." }),
-});
+}).refine(v => v.preferred_otp_channel !== 'email' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((v.email || '').trim()), { path: ['email'], message: "Entrez une adresse email valide pour recevoir le code." });
 
 export function RegisterForm() {
   const router = useRouter();
@@ -66,6 +67,7 @@ export function RegisterForm() {
     defaultValues: {
       preferred_otp_channel: 'sms',
       phone: '',
+      email: '',
       country: 'CD',
       language: i18n.language || 'fr',
     },
@@ -144,13 +146,13 @@ export function RegisterForm() {
     setIsLoading(true);
     const sanitizedDialCode = dialCode.replace('+', '');
     const fullDestination = `${sanitizedDialCode}${values.phone}`;
-    const otpResult = await sendRegistrationOtp(fullDestination, values.preferred_otp_channel);
+    const otpResult = await sendRegistrationOtp(fullDestination, values.preferred_otp_channel, values.email?.trim());
     
     const countryInfo = countries.find(c => c.code === values.country);
     const countryName = countryInfo?.name || '';
     const referralCode = searchParams.get('ref');
     
-    const destinationUrl = `/verify-register-otp?phone=${encodeURIComponent(fullDestination)}&country=${values.country}&countryName=${encodeURIComponent(countryName)}${referralCode ? `&ref=${referralCode}` : ''}&lang=${values.language}`;
+    const destinationUrl = `/verify-register-otp?phone=${encodeURIComponent(fullDestination)}&country=${values.country}&countryName=${encodeURIComponent(countryName)}${referralCode ? `&ref=${referralCode}` : ''}&lang=${values.language}&channel=${values.preferred_otp_channel}${values.preferred_otp_channel === 'email' ? `&email=${encodeURIComponent((values.email || '').trim())}` : ''}`;
 
     if (otpResult.success) {
       router.push(destinationUrl);
@@ -251,10 +253,24 @@ export function RegisterForm() {
                               <FormControl><RadioGroupItem value="whatsapp" id="whatsapp" className="sr-only" /></FormControl>
                               <FormLabel htmlFor="whatsapp" className={cn("flex items-center justify-center cursor-pointer border-2 rounded-xl p-3 h-12 transition-all", field.value === 'whatsapp' ? 'border-primary bg-primary/5 font-bold' : 'border-muted')}>WhatsApp</FormLabel>
                             </FormItem>
+                            <FormItem className="flex-1">
+                              <FormControl><RadioGroupItem value="email" id="email" className="sr-only" /></FormControl>
+                              <FormLabel htmlFor="email" className={cn("flex items-center justify-center cursor-pointer border-2 rounded-xl p-3 h-12 transition-all", field.value === 'email' ? 'border-primary bg-primary/5 font-bold' : 'border-muted')}>Email</FormLabel>
+                            </FormItem>
                           </RadioGroup>
                         </FormControl>
                     </FormItem>
                 )}/>
+
+                {form.watch('preferred_otp_channel') === 'email' && (
+                  <FormField control={form.control} name="email" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Adresse email</FormLabel>
+                      <FormControl><Input type="email" inputMode="email" autoComplete="email" placeholder="vous@exemple.com" className="h-12" {...field} /></FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}/>
+                )}
 
                 <div className="space-y-2">
                    <FormLabel>{t('appearanceLanguageLabel')}</FormLabel>

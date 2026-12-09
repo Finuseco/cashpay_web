@@ -50,6 +50,8 @@ export function VerifyRegisterOtpForm() {
   const province = searchParams.get("province");
   const referralCode = searchParams.get("ref");
   const language = searchParams.get("lang");
+  const otpChannel = (searchParams.get("channel") as "sms" | "whatsapp" | "email" | null) || "sms";
+  const otpEmail = searchParams.get("email") || undefined;
   const { t } = useTranslation();
   const { openAlert } = useAlertDialog();
   
@@ -85,7 +87,7 @@ export function VerifyRegisterOtpForm() {
   const handleResendOtp = async () => {
     if (!phone) return;
     setIsResending(true);
-    const result = await sendRegistrationOtp(phone);
+    const result = await sendRegistrationOtp(phone, otpChannel, otpEmail);
     setIsResending(false);
 
     if (!result.success) {

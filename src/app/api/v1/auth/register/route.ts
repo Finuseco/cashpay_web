@@ -113,11 +113,11 @@ export async function POST(request: Request) {
                 );
             }
 
-            if (!isAllowed(preferredOtpChannel, ['sms', 'whatsapp'])) {
+            if (!isAllowed(preferredOtpChannel, ['sms', 'whatsapp', 'email'])) {
                 return NextResponse.json(
                     {
                         success: false,
-                        error: 'Canal OTP invalide. Utilisez sms ou whatsapp.',
+                        error: 'Canal OTP invalide. Utilisez sms, whatsapp ou email.',
                     },
                     { status: 400 }
                 );
@@ -138,7 +138,8 @@ export async function POST(request: Request) {
 
             const otpResult = await sendRegistrationOtp(
                 phone,
-                preferredOtpChannel as 'sms' | 'whatsapp'
+                preferredOtpChannel as 'sms' | 'whatsapp' | 'email',
+                cleanString(body?.email) || undefined
             );
 
             if (!otpResult.success) {

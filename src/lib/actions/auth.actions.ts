@@ -478,7 +478,7 @@ export async function sendOtp(userId: number, method: 'sms' | 'email' | 'whatsap
     return await sendAndStoreOtp(userId, 'login', method);
 }
 
-export async function sendRegistrationOtp(destination: string, channel: 'sms' | 'whatsapp' = 'sms'): Promise<SendOtpSuccess | SendOtpError> {
+export async function sendRegistrationOtp(destination: string, channel: 'sms' | 'whatsapp' | 'email' = 'sms', email?: string): Promise<SendOtpSuccess | SendOtpError> {
     const otp = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
@@ -492,6 +492,31 @@ export async function sendRegistrationOtp(destination: string, channel: 'sms' | 
         if (rows.length) return { success: false, error: OTP_LOCKED };
         await db.query('INSERT INTO registration_otps (destination, code, expires_at) VALUES ($1::text, $2::text, $3::timestamp)', [destination, otp, expiresAt]);
         const message = `Bienvenue chez CashPay ! Votre code de vérification est : ${otp}. Ne le partagez pas.`;
+
+        if (channel === 'email') {
+            // Le code reste rattaché au numéro (preuve d'inscription), mais il est envoyé par email.
+            const target = (email || '').trim().toLowerCase();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+                return { success: false, error: 'Adresse email invalide.' };
+            }
+            const mailResult = await sendEmail(target, 'Votre code d\'inscription CashPay', 'otp', {
+                title: 'Votre Code de Vérification',
+                greeting: 'Bonjour,',
+                intro: "Voici votre code de vérification à usage unique pour créer votre compte CashPay :",
+                otpCode: otp,
+                warning: 'Ce code est valide pour 10 minutes. Ne le partagez avec personne.',
+                signature: "L'équipe de sécurité CashPay",
+                ipAddress: '-',
+                deviceType: '-',
+                browser: '-',
+                operatingSystem: '-',
+                location: '-',
+                loginTime: format(new Date(), "d MMMM yyyy 'à' HH:mm:ss", { locale: fr }),
+            });
+            return mailResult.success
+                ? { success: true, error: null }
+                : { success: false, error: mailResult.message || "L'envoi de l'email a échoué." };
+        }
 
         let sendResult;
         if (channel === 'whatsapp') {
