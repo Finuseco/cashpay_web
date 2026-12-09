@@ -102,7 +102,7 @@ export function LoanForm({ user, currencies, interestRate = 21, interestRates = 
     <Card className="shadow-2xl border-none bg-[#2A0E42] rounded-3xl overflow-hidden">
       <CardHeader className="bg-[#071a4a] border-b border-[#FF6600]/30">
         <CardTitle className="text-xl text-white">Calculateur de Prêt</CardTitle>
-        <CardDescription>Saisissez le montant et choisissez la durée de remboursement. Le recouvrement automatique et les pénalités commencent après sept jours de grâce suivant chaque échéance ; les dettes restent dues après la fin du contrat.</CardDescription>
+        <CardDescription>Saisissez le montant et choisissez la durée de remboursement. Le prélèvement automatique se fait dès le jour de chaque échéance ; les pénalités ne commencent qu'après sept jours de retard ; les dettes restent dues après la fin du contrat.</CardDescription>
       </CardHeader>
       <CardContent className="pt-8">
         <Form {...form}>

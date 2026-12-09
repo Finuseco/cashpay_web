@@ -316,11 +316,16 @@ export async function getLoanForUser(userId: number): Promise<Loan | null> {
 }
 
 /** Execute all due installments. Safe to call from cron and from the LoanMe USSD entry. */
+/** Jours d'attente après l'échéance avant le prélèvement automatique (0 = dès le jour d'échéance). */
+const AUTO_REPAYMENT_GRACE_DAYS = (() => { const n = Math.trunc(Number(process.env.LOAN_AUTO_REPAYMENT_GRACE_DAYS ?? 0)); return Number.isFinite(n) && n >= 0 && n <= 60 ? n : 0; })();
+/** Les pénalités ne démarrent qu'après ce délai de grâce (inchangé : 7 jours). */
+const PENALTY_GRACE_DAYS = 7;
+
 export async function processLoanRepayments(userId?: number,context?:symbol) {
     if(context!==LOAN_INTERNAL_CONTEXT){const current=await getAuthenticatedUser();if(!current)throw new Error('Authentification requise.');if(userId!==undefined&&Number(userId)!==Number(current.id))throw new Error('Accès refusé.');userId=current.id;}
     if(userId===undefined){
       const {rows}=await db.query(`SELECT DISTINCT l.user_id FROM loans l WHERE LOWER(l.status::text) IN ('approved','defaulted','overdue') AND
-       (EXISTS(SELECT 1 FROM loan_installments i WHERE i.loan_id=l.id AND i.due_date::date<=CURRENT_DATE-7 AND COALESCE(i.amount,0)+COALESCE(i.penalty_amount,0)-COALESCE(i.paid_amount,0)>0)
+       (EXISTS(SELECT 1 FROM loan_installments i WHERE i.loan_id=l.id AND i.due_date::date<=CURRENT_DATE-${AUTO_REPAYMENT_GRACE_DAYS} AND COALESCE(i.amount,0)+COALESCE(i.penalty_amount,0)-COALESCE(i.paid_amount,0)>0)
         OR (l.remaining_balance>0 AND NOT EXISTS(SELECT 1 FROM loan_installments existing WHERE existing.loan_id=l.id))) ORDER BY l.user_id`);
       let processed=0,failed=0;const successfulUserIds:number[]=[],errors:Array<{userId:number;error:string}>=[],debitedByCurrency:Record<string,number>={};
       for(const row of rows){try{const result:any=await processLoanRepayments(Number(row.user_id),LOAN_INTERNAL_CONTEXT);if(result.error||result.failed){failed++;errors.push({userId:Number(row.user_id),error:result.error||'Prélèvement refusé.'});}else successfulUserIds.push(Number(row.user_id));processed+=Number(result.processed||0);for(const [currency,amount] of Object.entries(result.debitedByCurrency||{}))debitedByCurrency[currency]=roundMoney((debitedByCurrency[currency]||0)+Number(amount));}catch(e:any){failed++;errors.push({userId:Number(row.user_id),error:e.message||'Recouvrement impossible.'});}}
@@ -344,7 +349,7 @@ export async function processLoanRepayments(userId?: number,context?:symbol) {
                 SELECT 1
                 FROM loan_installments li
                 WHERE li.loan_id = l.id
-                  AND li.due_date::date <= CURRENT_DATE - 7
+                  AND li.due_date::date <= CURRENT_DATE - ${AUTO_REPAYMENT_GRACE_DAYS}
                   AND (
                     COALESCE(li.amount, 0)
                     + COALESCE(li.penalty_amount, 0)
@@ -361,7 +366,7 @@ export async function processLoanRepayments(userId?: number,context?:symbol) {
             if(Math.abs(Number(scheduleDebt)-Number(loanData.remaining_balance))>0.005)throw new Error('Dette et échéancier incohérents : rapprochement des paiements requis avant prélèvement.');
             const { rows: due } = await connection.query(`
               SELECT * FROM loan_installments
-              WHERE loan_id=$1 AND due_date::date <= CURRENT_DATE - 7 AND COALESCE(amount,0)+COALESCE(penalty_amount,0)-COALESCE(paid_amount,0)>0
+              WHERE loan_id=$1 AND due_date::date <= CURRENT_DATE - ${AUTO_REPAYMENT_GRACE_DAYS} AND COALESCE(amount,0)+COALESCE(penalty_amount,0)-COALESCE(paid_amount,0)>0
               ORDER BY due_date,installment_number FOR UPDATE
             `, [loanData.id]);
             const user = formatUser({...loanData,id:loanData.u_id});
@@ -371,7 +376,7 @@ export async function processLoanRepayments(userId?: number,context?:symbol) {
                 // Eligible from due date + seven calendar days, including debts past the loan end date.
                 const outstandingBeforePenalty=roundMoney(money(inst.amount)+money(inst.penalty_amount)-money(inst.paid_amount));
                 const interval=Math.max(1,Math.floor(Number(process.env.LOAN_PENALTY_INTERVAL_DAYS||7))||7);
-                const eligible=(await connection.query(`SELECT COALESCE(last_penalty_date,penalty_applied_on) IS NULL OR COALESCE(last_penalty_date,penalty_applied_on)<=CURRENT_DATE-$2::integer AS eligible FROM loan_installments WHERE id=$1`,[inst.id,interval])).rows[0]?.eligible;
+                const eligible=(await connection.query(`SELECT due_date::date<=CURRENT_DATE-${PENALTY_GRACE_DAYS} AND (COALESCE(last_penalty_date,penalty_applied_on) IS NULL OR COALESCE(last_penalty_date,penalty_applied_on)<=CURRENT_DATE-$2::integer) AS eligible FROM loan_installments WHERE id=$1`,[inst.id,interval])).rows[0]?.eligible;
                 if(outstandingBeforePenalty>0.005&&eligible){
                   const penalty=money(await calculateTransactionFee(outstandingBeforePenalty, currency, 'PENALTY', user.country, connection, user.id));
                   if(penalty>0){
@@ -958,5 +963,5 @@ export async function getLoanQuote(userId:number,currency:string,amount:number,d
  const plan={...loanPlan(amount,duration,rate)};plan.guaranteeAmount=roundMoney(plan.principal*await loanGuaranteeRate(db,duration));if(plan.guaranteeAmount>offer.balance)throw new Error('Solde de garantie insuffisant.');
  const owner=(await db.query('SELECT country FROM users WHERE id=$1',[userId])).rows[0];
  const penaltyExample=Number(await calculateTransactionFee(plan.installmentAmount, offer.currency, 'PENALTY', owner?.country, undefined, owner?.id));
- return {...plan,currency:offer.currency,durationMonths:duration,autoRepaymentGraceDays:7,penaltyGraceDays:7,penaltyIntervalDays:Math.max(1,Math.floor(Number(process.env.LOAN_PENALTY_INTERVAL_DAYS||7))||7),penaltyExample};
+ return {...plan,currency:offer.currency,durationMonths:duration,autoRepaymentGraceDays:AUTO_REPAYMENT_GRACE_DAYS,penaltyGraceDays:7,penaltyIntervalDays:Math.max(1,Math.floor(Number(process.env.LOAN_PENALTY_INTERVAL_DAYS||7))||7),penaltyExample};
 }
