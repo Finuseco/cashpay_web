@@ -50,7 +50,8 @@ export async function sendEmail(
     to: string,
     subject: string,
     template: keyof typeof templatePaths,
-    data: Record<string, any>
+    data: Record<string, any>,
+    attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>
 ): Promise<EmailResponse> {
   const smtpHost = process.env.SMTP_HOST;
   const smtpPort = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
@@ -111,6 +112,7 @@ export async function sendEmail(
         replyTo: process.env.MAIL_REPLY_TO || 'info@cashpay-all.com',
         subject: subject,
         html: finalHtml,
+        ...(attachments && attachments.length ? { attachments } : {}),
         // version texte : améliore la délivrabilité (moins de courrier indésirable)
         text: finalHtml.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<br\s*\/?>|<\/p>|<\/h\d>|<\/tr>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\n\s*\n\s*\n+/g, '\n\n').trim(),
     };

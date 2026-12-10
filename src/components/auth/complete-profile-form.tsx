@@ -230,6 +230,7 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
     const t = useTranslation(currentLang);
     const { toast } = useToast();
       const [registeredUser, setRegisteredUser] = React.useState<User | null>(null);
+      const [certificateUrl, setCertificateUrl] = React.useState<string | null>(null);
     const router = useRouter();
     const [isSubmitting, setIsSubmitting] = React.useState(false);
     const [validationDialog, setValidationDialog] = React.useState<{ open: boolean; message: string }>({ open: false, message: '' });
@@ -406,6 +407,7 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
 
               if (result.success && result.id_wallet) {
                   setPendingRegisteredUser(result.user || null);
+                  setCertificateUrl(result.certificate_url || null);
                   setRegistrationSuccessDialog(true);
               } else {
                   throw new Error(result.error || t('registrationFailedMessage'));
@@ -419,7 +421,7 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
       }
 
         if (registeredUser) {
-            return <RegistrationCertificate user={registeredUser} />;
+            return <RegistrationCertificate user={registeredUser} certificateUrl={certificateUrl} />;
         }
 
       return (

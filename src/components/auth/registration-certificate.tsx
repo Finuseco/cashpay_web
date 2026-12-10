@@ -188,7 +188,7 @@ const CertificateLayout = ({ user, logoBase64 }: { user: User; logoBase64: strin
     );
 };
 
-export function RegistrationCertificate({ user }: { user: User }) {
+export function RegistrationCertificate({ user, certificateUrl }: { user: User; certificateUrl?: string | null }) {
     const router = useRouter();
     const [logoBase64, setLogoBase64] = useState<string | null>(null);
     const [isGenerating, setIsGenerating] = useState(false);
@@ -199,6 +199,26 @@ export function RegistrationCertificate({ user }: { user: User }) {
     }, []);
 
     const handleDownloadPdf = async () => {
+        // Certificat officiel généré côté serveur (identique à celui envoyé par email)
+        if (certificateUrl) {
+            try {
+                const res = await fetch(certificateUrl);
+                if (res.ok && (res.headers.get('content-type') || '').includes('application/pdf')) {
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `Certificat_CashPay_${user.id_wallet}.pdf`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    return;
+                }
+            } catch (e) {
+                console.error('Téléchargement serveur impossible, génération locale :', e);
+            }
+        }
         const element = certificateRef.current;
         if (!element) return;
         

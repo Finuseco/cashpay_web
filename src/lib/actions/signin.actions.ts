@@ -9,6 +9,7 @@ import * as bcrypt from 'bcryptjs';
 import { generateToken } from '../jwt';
 import { sendSms } from '@/services/sms';
 import { sendEmail } from '@/services/email';
+import { buildRegistrationCertificatePdf, signedCertificatePath } from '@/lib/registration-certificate-pdf';
 import { sendWhatsAppTextMessage } from '@/services/whatsapp';
 import type { User } from '../types';
 import type { PoolClient } from 'pg';
@@ -88,7 +89,7 @@ export async function verifyEmailOtp(email: string, otp: string) {
     }
 }
 
-export async function registerNewAccount(data: any): Promise<{ success: boolean; id_wallet?: string; user?: User; error?: string }> {
+export async function registerNewAccount(data: any): Promise<{ success: boolean; id_wallet?: string; user?: User; error?: string; certificate_url?: string }> {
     const { ...formData } = data;
     
     console.log("[Register Action] Starting registration for:", formData.email || formData.phone);
@@ -208,13 +209,27 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
         sendSms(formData.phone, welcomeMessage).catch(console.error);
         sendWhatsAppTextMessage(formData.phone, welcomeMessage).catch(console.error);
 
+        let certificateUrl: string | undefined;
+        let certificateAttachment: Array<{ filename: string; content: Buffer; contentType: string }> | undefined;
+        try {
+            certificateUrl = signedCertificatePath(id_wallet);
+            const pdf = buildRegistrationCertificatePdf({
+                fullName, walletId: id_wallet, accountType: formData.account_type,
+                country: formData.country, city: formData.city, address: formData.address,
+                profession: formData.profession, createdAt: new Date(),
+            });
+            certificateAttachment = [{ filename: `Certificat_CashPay_${id_wallet}.pdf`, content: pdf, contentType: 'application/pdf' }];
+        } catch (certError) {
+            console.error('[Certificat inscription] génération impossible :', certError);
+        }
+
         if (formData.email) {
-            sendEmail(formData.email, 'Bienvenue chez CashPay All', 'welcome', {
+            sendEmail(formData.email, 'Bienvenue chez CashPay All - votre certificat d\'inscription', 'welcome', {
                 userName: newUserPayload.first_name || fullName,
                 walletId: id_wallet,
                 pin: rawPin,
                 dashboardUrl: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard`
-            }).catch(console.error);
+            }, certificateAttachment).catch(console.error);
 
             if (isBusiness) {
                 sendEmail(formData.email, 'Vos Identifiants Développeur CashPay', 'b2b_welcome', {
@@ -228,7 +243,7 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
             }
         }
 
-        return { success: true, id_wallet, user: safeRegistrationUser(finalUser) };
+        return { success: true, id_wallet, user: safeRegistrationUser(finalUser), certificate_url: certificateUrl };
 
     } catch (error: any) {
         if (connection) await connection.query('ROLLBACK');
