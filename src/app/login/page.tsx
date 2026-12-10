@@ -10,7 +10,7 @@ import type { LucideProps } from "lucide-react";
 import Image from "next/image";
 
 const APK_DOWNLOAD_URL =
-  "https://github.com/Finuseco/Wallet_best/releases/download/apk-6/WalletBest-f7b1b94.apk";
+  "https://github.com/Finuseco/Wallet_best/releases/download/apk-9/WalletBest-b7404c6.apk";
 
 const ConnectivityLink = ({
   href,
