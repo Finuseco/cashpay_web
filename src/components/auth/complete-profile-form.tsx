@@ -528,12 +528,12 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
                                         <div className="flex items-center gap-2">
                                             <FormControl><div className="relative flex-grow">
                                                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400"/>
-                                                <Input type="email" {...field} disabled={emailState.status === 'verified'} placeholder="votre@email.com" className="h-12 pl-10 bg-white/5 border-white/10" />
+                                                <Input type="email" {...field} disabled={emailState.status === 'verified'} onChange={(e) => { field.onChange(e); if (emailState.status !== 'idle' && emailState.status !== 'verified') setEmailState({ status: 'idle', message: '' }); }} placeholder="votre@email.com" className="h-12 pl-10 bg-white/5 border-white/10" />
                                             </div></FormControl>
                                             {emailState.status !== 'verified' && (
-                                                <Button type="button" onClick={handleVerifyEmail} disabled={emailState.status === 'pending' || emailState.status === 'verifying_otp'}>{emailState.status === 'pending' ? <Loader2 className="h-4 w-4 animate-spin"/> : t('verify')}</Button>
+                                                <Button type="button" onClick={handleVerifyEmail} disabled={emailState.status === 'pending'}>{emailState.status === 'pending' ? <Loader2 className="h-4 w-4 animate-spin"/> : (emailState.status === 'verifying_otp' ? 'Renvoyer le code' : t('verify'))}</Button>
                                             )}
-                                            {emailState.status === 'verified' && <CheckCircle className="text-green-500" />}
+                                            {emailState.status === 'verified' && (<><CheckCircle className="text-green-500" /><Button type="button" variant="ghost" size="sm" onClick={() => setEmailState({ status: 'idle', message: '' })}>Revérifier</Button></>)}
                                         </div>
                                         <FormMessage />
                                         {emailState.status === 'verifying_otp' && (

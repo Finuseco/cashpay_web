@@ -48,33 +48,40 @@ export async function checkAvailability(type: 'email' | 'id_number', value: stri
 }
 
 export async function sendEmailOtp(email: string) {
+    const target = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+        return { success: false, error: "Adresse email invalide." };
+    }
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-    
+
+    // Pas de transaction sur le pool : chaque renvoi invalide simplement les codes précédents,
+    // ce qui permet de revérifier plusieurs fois la même adresse email.
     try {
-        await db.query('BEGIN');
-        // Invalidate previous OTPs for this email
-        await db.query("UPDATE registration_otps SET used = true WHERE destination = $1 AND used = false", [email]);
-        // Insert new OTP
-        await db.query('INSERT INTO registration_otps (destination, code, expires_at) VALUES ($1, $2, $3)', [email, otp, expiresAt]);
-        
-        await sendEmail(email, 'Votre Code de Vérification CashPay', 'otp', {
+        await db.query("UPDATE registration_otps SET used = true WHERE destination = $1 AND used = false", [target]);
+        await db.query('INSERT INTO registration_otps (destination, code, expires_at) VALUES ($1, $2, $3)', [target, otp, expiresAt]);
+    } catch (error) {
+        console.error("Send OTP Error (db):", error);
+        return { success: false, error: "Échec de l'enregistrement du code. Réessayez." };
+    }
+
+    try {
+        await sendEmail(target, 'Votre Code de Vérification CashPay', 'otp', {
             title: 'Code de Vérification',
             otpCode: otp,
             warning: 'Ce code est valide pendant 10 minutes.',
             signature: "L'équipe CashPay All"
         });
-
-        await db.query('COMMIT');
         return { success: true };
     } catch (error) {
-        await db.query('ROLLBACK');
-        console.error("Send OTP Error:", error);
-        return { success: false, error: "Échec de l'envoi de l'OTP." };
+        console.error("Send OTP Error (mail):", error);
+        return { success: false, error: "L'email n'a pas pu être envoyé. Réessayez dans un instant." };
     }
 }
 
-export async function verifyEmailOtp(email: string, otp: string) {
+export async function verifyEmailOtp(email: string, otpRaw: string) {
+    email = String(email || '').trim().toLowerCase();
+    const otp = String(otpRaw || '').trim();
     try {
         const { rows } = await db.query(
             'SELECT id FROM registration_otps WHERE destination = $1 AND code = $2 AND used = false AND expires_at > NOW()',
