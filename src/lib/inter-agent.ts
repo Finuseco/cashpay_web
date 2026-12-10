@@ -77,7 +77,7 @@ export async function appointInterAgent(input: { walletId: string; agency: strin
   {
    const current=await c.query('SELECT * FROM inter_agent_memberships WHERE user_id=$1 FOR UPDATE',[rows[0].id]);
    const held=await c.query("SELECT 1 FROM inter_claim_cases WHERE agent_user_id=$1 AND status IN ('reserved','disputed') LIMIT 1",[rows[0].id]);
-   if(held.rows.length && input.kind==='agent'){const outside=await c.query("SELECT 1 FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ic.agent_user_id=$1 AND ic.status IN ('reserved','disputed') AND LOWER(TRIM(COALESCE(u.province,'')))<>LOWER(TRIM($2)) LIMIT 1",[rows[0].id,assignedProvince]);if(outside.rows.length)throw new Error('Des dossiers réservés sont hors de cette province. Intervention nationale requise.');}
+   if(held.rows.length && input.kind==='agent'){const outside=await c.query("SELECT 1 FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ic.agent_user_id=$1 AND ic.status IN ('reserved','disputed') AND LOWER(TRIM(COALESCE(COALESCE(cl.claim_province,u.province),'')))<>LOWER(TRIM($2)) LIMIT 1",[rows[0].id,assignedProvince]);if(outside.rows.length)throw new Error('Des dossiers réservés sont hors de cette province. Intervention nationale requise.');}
    if (held.rows.length && (!input.active || (current.rows[0] && ((current.rows[0].province && current.rows[0].province!==assignedProvince) || current.rows[0].kind!==input.kind || current.rows[0].agency_name!==input.agency.trim() || Number(current.rows[0].supervisor_user_id || 0)!==Number(supervisorId || 0))))) throw new Error('Les dossiers réservés ou en litige doivent être résolus avant changement de fonction, agence, superviseur ou désactivation.');
   }
   await c.query(`INSERT INTO inter_agent_memberships(user_id,supervisor_user_id,agency_name,country,kind,appointed_by,active,province) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -95,7 +95,7 @@ export async function interDashboard(page = 0) {
    ic.agent_user_id,ic.status AS processing_status,ic.net_amount,ic.currency,ic.disclosed_at
    FROM international_transfer_claims cl JOIN users u ON u.id=cl.user_id LEFT JOIN inter_claim_cases ic ON ic.claim_id=cl.id
    WHERE ($1::boolean OR LOWER(TRIM(u.country))=ANY($2::text[]))
-   AND ($6::text IS NULL OR LOWER(TRIM(u.province))=LOWER(TRIM($6)))
+   AND ($6::text IS NULL OR LOWER(TRIM(COALESCE(cl.claim_province,u.province)))=LOWER(TRIM($6)))
    AND ($3::boolean OR cl.provider=ANY($4::text[]))
    AND ($3::boolean OR ic.agent_user_id=$5 OR ic.agent_user_id IS NULL)
    AND (cl.status IN ('pending','approved') OR ic.claim_id IS NOT NULL)
@@ -109,7 +109,7 @@ export async function interDashboard(page = 0) {
   AND ($5::text IS NULL OR e.actor_user_id=$4 OR LOWER(TRIM(u.province))=LOWER(TRIM($5))) AND ($3::boolean OR e.actor_user_id=$4 OR ic.supervisor_user_id=$4)
   ORDER BY e.id DESC LIMIT 100`,[a.user.role==='Admin',aliases(a.user.country || ''),a.supervisor,a.user.id,provinceScope(a)]);
  const { rows: balances }=await db.query('SELECT balances FROM wallets WHERE user_id=$1',[a.user.id]);
- const {rows:totals}=await db.query(`SELECT ic.currency,ic.status,COUNT(*)::int AS count,SUM(ic.net_amount)::text AS amount,SUM(ic.fee_amount)::text AS external_commission FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ($1::boolean OR LOWER(TRIM(u.country))=ANY($2::text[])) AND ($5::text IS NULL OR LOWER(TRIM(u.province))=LOWER(TRIM($5))) AND ($3::boolean OR ic.agent_user_id=$4 OR ic.supervisor_user_id=$4) GROUP BY ic.currency,ic.status ORDER BY ic.currency,ic.status`,[a.user.role==='Admin',aliases(a.user.country || ''),a.supervisor,a.user.id,provinceScope(a)]);
+ const {rows:totals}=await db.query(`SELECT ic.currency,ic.status,COUNT(*)::int AS count,SUM(ic.net_amount)::text AS amount,SUM(ic.fee_amount)::text AS external_commission FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ($1::boolean OR LOWER(TRIM(u.country))=ANY($2::text[])) AND ($5::text IS NULL OR LOWER(TRIM(COALESCE(cl.claim_province,u.province)))=LOWER(TRIM($5))) AND ($3::boolean OR ic.agent_user_id=$4 OR ic.supervisor_user_id=$4) GROUP BY ic.currency,ic.status ORDER BY ic.currency,ic.status`,[a.user.role==='Admin',aliases(a.user.country || ''),a.supervisor,a.user.id,provinceScope(a)]);
  return {success:true,totals,userId:a.user.id,canAppoint:a.manager,supervisor:a.supervisor,membership:a.membership || null,claims:claims.slice(0,200),hasMore:claims.length>200,members,history,balances:balances[0]?.balances || {}};
 }
 export async function revealInterClaim(id:number, suppliedPin:string, authorization?:{maxNet:string;currency:string}) {
@@ -120,7 +120,7 @@ export async function revealInterClaim(id:number, suppliedPin:string, authorizat
   await c.query('BEGIN'); const a=await actor(c,identity);
   if (!a.membership || !['agent','supervisor'].includes(a.membership.kind)) throw new Error('Un agent inter actif doit prendre en charge le dossier.');
   await pin(c,a.user.id,suppliedPin);
-  const {rows}=await c.query('SELECT cl.*,u.country,u.province,u.full_name,u.first_name,u.last_name,u.id_wallet,d.id_type,d.id_number FROM international_transfer_claims cl JOIN users u ON u.id=cl.user_id LEFT JOIN user_documents d ON d.id=cl.user_document_id AND d.user_id=cl.user_id WHERE cl.id=$1 FOR UPDATE OF cl',[id]);
+  const {rows}=await c.query('SELECT cl.*,u.country,COALESCE(cl.claim_province,u.province) AS province,u.full_name,u.first_name,u.last_name,u.id_wallet,d.id_type,d.id_number FROM international_transfer_claims cl JOIN users u ON u.id=cl.user_id LEFT JOIN user_documents d ON d.id=cl.user_document_id AND d.user_id=cl.user_id WHERE cl.id=$1 FOR UPDATE OF cl',[id]);
   const claim=rows[0]; if (!claim) throw new Error('Réclamation introuvable.'); territory(a,claim.country,claim.province);
   if (Number(claim.user_id)===Number(a.user.id) || !a.membership.providers.includes(claim.provider)) throw new Error('Traitement non autorisé.');
   await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`inter:${claim.provider}:${String(claim.tracking_number).trim().toUpperCase()}`]);
@@ -158,7 +158,7 @@ export async function resolveInterClaim(input:{id:number;action:'pay'|'reject';p
  const c=await db.getConnection(); let receipt:any;
  try {
   await c.query('BEGIN'); const a=await actor(c,identity); await pin(c,a.user.id,input.pin);
-  const {rows}=await c.query(`SELECT ic.*,cl.user_id,cl.provider,cl.tracking_number,u.country,u.province FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ic.claim_id=$1 FOR UPDATE OF ic,cl`,[input.id]);
+  const {rows}=await c.query(`SELECT ic.*,cl.user_id,cl.provider,cl.tracking_number,u.country,COALESCE(cl.claim_province,u.province) AS province FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ic.claim_id=$1 FOR UPDATE OF ic,cl`,[input.id]);
   const item=rows[0]; if (!item || Number(item.agent_user_id)!==Number(a.user.id)) throw new Error('Dossier réservé par un autre agent.'); territory(a,item.country,item.province);
   if (item.status==='paid' && input.action==='pay') { await c.query('COMMIT');return {success:true,status:'paid',alreadyProcessed:true}; }
   if (!['reserved','disputed'].includes(item.status)) throw new Error('Dossier déjà traité.');
@@ -222,7 +222,7 @@ export async function inspectInterClaim(id:number,suppliedPin:string) {
   const processing=(await c.query('SELECT * FROM inter_claim_cases WHERE claim_id=$1',[id])).rows[0];
   if(!processing)throw new Error('Les données restent masquées tant qu’un agent ne réserve pas le dossier.');
   if(!a.supervisor&&Number(processing.supervisor_user_id)!==Number(a.user.id))throw new Error('Cette agence ne relève pas de votre supervision.');
-  const claim=(await c.query('SELECT cl.*,u.country,u.province,u.full_name,u.first_name,u.last_name,u.id_wallet,d.id_type,d.id_number FROM international_transfer_claims cl JOIN users u ON u.id=cl.user_id LEFT JOIN user_documents d ON d.id=cl.user_document_id AND d.user_id=cl.user_id WHERE cl.id=$1',[id])).rows[0];
+  const claim=(await c.query('SELECT cl.*,u.country,COALESCE(cl.claim_province,u.province) AS province,u.full_name,u.first_name,u.last_name,u.id_wallet,d.id_type,d.id_number FROM international_transfer_claims cl JOIN users u ON u.id=cl.user_id LEFT JOIN user_documents d ON d.id=cl.user_document_id AND d.user_id=cl.user_id WHERE cl.id=$1',[id])).rows[0];
   if(!claim)throw new Error('Réclamation introuvable.');territory(a,claim.country,claim.province);
   await audit(c,id,a.user.id,'SUPERVISOR_REVIEW');
   await signal(c,id,claim.user_id,'Votre dossier a été contrôlé par un superviseur',processing.supervisor_user_id,a.user.id);
@@ -250,7 +250,7 @@ export async function quoteInterClaim(id:number) {
  const c=await db.getConnection();
  try {
   const a=await actor(c,identity);if(!a.membership||!['agent','supervisor'].includes(a.membership.kind))throw new Error('Agent inter actif requis.');
-  const claim=(await c.query('SELECT cl.id,cl.user_id,cl.provider,cl.expected_amount,cl.expected_currency,cl.receive_in_currency,cl.status,u.country,u.province FROM international_transfer_claims cl JOIN users u ON u.id=cl.user_id WHERE cl.id=$1',[id])).rows[0];
+  const claim=(await c.query('SELECT cl.id,cl.user_id,cl.provider,cl.expected_amount,cl.expected_currency,cl.receive_in_currency,cl.status,u.country,COALESCE(cl.claim_province,u.province) AS province FROM international_transfer_claims cl JOIN users u ON u.id=cl.user_id WHERE cl.id=$1',[id])).rows[0];
   if(!claim)throw new Error('Réclamation introuvable.');territory(a,claim.country,claim.province);
   if(Number(claim.user_id)===Number(a.user.id)||!a.membership.providers.includes(claim.provider))throw new Error('Traitement non autorisé.');
   const existing=(await c.query('SELECT * FROM inter_claim_cases WHERE claim_id=$1',[id])).rows[0];
@@ -292,7 +292,7 @@ export async function interIdentityAsset(id:number,asset:string) {
  const identity=await getAuthenticatedUser();if(!identity)throw new Error('Authentification requise.');
  const c=await db.getConnection();try{
  const a=await actor(c,identity);
- const item=(await c.query(`SELECT ic.agent_user_id,ic.supervisor_user_id,cl.user_id,u.country,u.province,u.signature_image,d.id_front_image,d.id_back_image FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id LEFT JOIN user_documents d ON d.id=cl.user_document_id AND d.user_id=u.id WHERE ic.claim_id=$1`,[id])).rows[0];
+ const item=(await c.query(`SELECT ic.agent_user_id,ic.supervisor_user_id,cl.user_id,u.country,COALESCE(cl.claim_province,u.province) AS province,u.signature_image,d.id_front_image,d.id_back_image FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id LEFT JOIN user_documents d ON d.id=cl.user_document_id AND d.user_id=u.id WHERE ic.claim_id=$1`,[id])).rows[0];
  if(!item)throw new Error('Données non dévoilées.');territory(a,item.country,item.province);
  if(Number(item.agent_user_id)!==Number(a.user.id)&&!a.supervisor)throw new Error('Accès interdit.');
  const field=({front:'id_front_image',back:'id_back_image',signature:'signature_image'} as Record<string,string>)[asset];
@@ -307,7 +307,7 @@ export async function takeOverInterClaim(id:number,suppliedPin:string,maxNet:str
  const c=await db.getConnection();try{
   await c.query('BEGIN');const a=await actor(c,identity);await pin(c,a.user.id,suppliedPin);
   if(a.membership?.kind!=='supervisor')throw new Error('Nomination inter nationale requise.');
-  const item=(await c.query(`SELECT ic.*,cl.user_id,cl.provider,u.country,u.province FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ic.claim_id=$1 FOR UPDATE OF ic,cl`,[id])).rows[0];
+  const item=(await c.query(`SELECT ic.*,cl.user_id,cl.provider,u.country,COALESCE(cl.claim_province,u.province) AS province FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ic.claim_id=$1 FOR UPDATE OF ic,cl`,[id])).rows[0];
   if(!item)throw new Error('Dossier non réservé.');territory(a,item.country,item.province);
   if(item.user_id===a.user.id||!a.membership.providers.includes(item.provider))throw new Error('Intervention non autorisée.');
   if(item.status!=='reserved'||item.funds_collected)throw new Error('Un dossier encaissé, en litige ou clos ne peut pas être transféré.');

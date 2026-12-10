@@ -126,7 +126,7 @@ export async function POST(request: NextRequest) {
 
     const { rows: userRows } = await db.query(
       `
-      SELECT id
+      SELECT id, province
       FROM users
       WHERE id = $1
       LIMIT 1
@@ -141,6 +141,24 @@ export async function POST(request: NextRequest) {
           error: 'Utilisateur introuvable.'
         },
         { status: 404 }
+      );
+    }
+
+    /*
+     * Province de résidence : seul l'agent global de cette province pourra traiter la demande.
+     * Sans valeur envoyée (anciennes versions de l'app), on reprend la province du profil.
+     */
+    const claimProvince =
+      (typeof body.province === 'string' && body.province.trim()) ||
+      String(userRows[0].province || '').trim();
+
+    if (!claimProvince || claimProvince.length > 150) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Choisissez la province où vous résidez.'
+        },
+        { status: 400 }
       );
     }
 
@@ -206,9 +224,10 @@ export async function POST(request: NextRequest) {
         sender_country,
         receive_in_currency,
         status,
-        user_document_id
+        user_document_id,
+        claim_province
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)
       RETURNING
         id,
         user_id,
@@ -231,7 +250,8 @@ export async function POST(request: NextRequest) {
         expectedCurrency,
         senderCountry,
         receiveInCurrency,
-        userDocumentId
+        userDocumentId,
+        claimProvince
       ]
     );
 
