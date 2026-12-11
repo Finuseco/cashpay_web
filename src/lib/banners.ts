@@ -25,3 +25,18 @@ export async function saveBannerImage(dataUrl: string): Promise<string> {
   await fs.writeFile(path.join(dir, name), buf);
   return `https://app.cashpay-all.com/images/banners/${name}`;
 }
+
+const VIDEO_EXT: Record<string, string> = { "video/mp4": ".mp4", "video/webm": ".webm" };
+export const MAX_VIDEO_BYTES = 30 * 1024 * 1024;
+
+/** Enregistre une vidéo (MP4/WebM, 30 Mo max) reçue en binaire et renvoie son URL publique. */
+export async function saveBannerVideo(buf: Buffer, mime: string): Promise<string> {
+  const ext = VIDEO_EXT[mime];
+  if (!ext) throw Error("Vidéo invalide (MP4 ou WebM).");
+  if (buf.length === 0 || buf.length > MAX_VIDEO_BYTES) throw Error("Vidéo trop lourde (30 Mo maximum).");
+  const dir = path.join(process.cwd(), "public", "images", "banners");
+  await fs.mkdir(dir, { recursive: true });
+  const name = `${crypto.randomUUID()}${ext}`;
+  await fs.writeFile(path.join(dir, name), buf);
+  return `https://app.cashpay-all.com/images/banners/${name}`;
+}

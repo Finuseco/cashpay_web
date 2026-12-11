@@ -4,7 +4,9 @@ CREATE TABLE IF NOT EXISTS app_banners (
   placement     TEXT NOT NULL CHECK (placement IN ('update','agent_below','popup')),
   title         TEXT,
   message       TEXT,
+  media_type    TEXT NOT NULL DEFAULT 'image' CHECK (media_type IN ('image','video')),
   image_url     TEXT,
+  video_url     TEXT,
   link_url      TEXT,
   platform      TEXT NOT NULL DEFAULT 'all' CHECK (platform IN ('all','android','ios')),
   version_name  TEXT,
@@ -22,3 +24,7 @@ CREATE TABLE IF NOT EXISTS app_banners (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_app_banners_active ON app_banners (placement, active, ends_at);
+
+-- Si la table existe déjà (première version) :
+ALTER TABLE app_banners ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'image';
+ALTER TABLE app_banners ADD COLUMN IF NOT EXISTS video_url TEXT;

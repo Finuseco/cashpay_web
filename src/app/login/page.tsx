@@ -10,7 +10,7 @@ import type { LucideProps } from "lucide-react";
 import Image from "next/image";
 
 const APK_DOWNLOAD_URL =
-  "https://cashpay-all.com/public/downloads/WalletBest-b7404c6.apk";
+  "https://cashpay-all.com/public/downloads/WalletBest.apk";
 
 const ConnectivityLink = ({
   href,

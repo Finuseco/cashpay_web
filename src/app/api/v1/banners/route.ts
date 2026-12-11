@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { db } from "@/lib/db";
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export async function GET(request: Request) {
     const platform = ["android", "ios"].includes(url.searchParams.get("platform") || "") ? url.searchParams.get("platform")! : "all";
     const installed = Number(url.searchParams.get("version_code")) || 0;
     const { rows } = await db.query(
-      `SELECT id,placement,title,message,image_url,link_url,version_name,version_code,force_update,dismissible,repeat_hours,priority,ends_at
+      `SELECT id,placement,title,message,media_type,image_url,video_url,link_url,version_name,version_code,force_update,dismissible,repeat_hours,priority,ends_at
        FROM app_banners
        WHERE active AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>NOW())
          AND (platform='all' OR platform=$1)
@@ -23,7 +24,11 @@ export async function GET(request: Request) {
       [platform],
     );
     const banners = rows.filter((b) => b.placement !== "update" || (b.version_code ?? 0) > installed);
-    return NextResponse.json({ success: true, banners }, { headers: { "Cache-Control": "public, max-age=60" } });
+    const payload = JSON.stringify({ success: true, banners });
+    const etag = '"' + crypto.createHash("sha1").update(payload).digest("hex").slice(0, 16) + '"';
+    if (request.headers.get("if-none-match") === etag)
+      return new NextResponse(null, { status: 304, headers: { ETag: etag, "Cache-Control": "public, max-age=120" } });
+    return new NextResponse(payload, { headers: { "Content-Type": "application/json", ETag: etag, "Cache-Control": "public, max-age=120" } });
   } catch {
     return NextResponse.json({ success: true, banners: [] });
   }
