@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const identity = await verifyGoogleIdToken(body?.idToken);
-    const { rows } = await db.query("SELECT id_wallet FROM users WHERE google_id = $1 LIMIT 1", [identity.sub]);
+    const { rows } = await db.query("SELECT id_wallet, phone, email FROM users WHERE google_id = $1 LIMIT 1", [identity.sub]);
     if (!rows[0])
       return NextResponse.json(
         {
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       );
     const result = await findUserForLogin(rows[0].id_wallet);
     if (!result.success) return NextResponse.json(result, { status: 404 });
-    return NextResponse.json({ ...result, googleVerified: true, isGoogleLinked: true, walletId: rows[0].id_wallet });
+    return NextResponse.json({ ...result, googleVerified: true, isGoogleLinked: true, walletId: rows[0].id_wallet, phone: rows[0].phone, email: rows[0].email });
   } catch (e: any) {
     console.error("[API V1 AUTH GOOGLE]", e?.message);
     return NextResponse.json({ success: false, error: e?.message || "Erreur interne" }, { status: 401 });
