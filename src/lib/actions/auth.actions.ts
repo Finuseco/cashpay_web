@@ -295,7 +295,7 @@ export async function findUserForLogin(walletId: string): Promise<{ success: tru
     let connection;
     try {
         connection = await db.getConnection();
-        const { rows } = await connection.query('SELECT id, email, phone FROM users WHERE id_wallet = $1::text', [walletId]);
+        const { rows } = await connection.query('SELECT id, email, phone, (google_id IS NOT NULL) AS google_linked FROM users WHERE id_wallet = $1::text', [walletId]);
 
         if (rows.length === 0) {
             return { success: false, error: 'Utilisateur non trouvé.' };
@@ -313,7 +313,7 @@ export async function findUserForLogin(walletId: string): Promise<{ success: tru
             contactDetails.availableChannels.push('whatsapp');
         }
 
-        const isGoogleLinked = false;
+        const isGoogleLinked = !!user.google_linked;
 
         return { success: true, userId: user.id, isGoogleLinked, ...contactDetails };
     } catch (error) {
