@@ -43,49 +43,57 @@ export async function GET(request: NextRequest) {
         }
 
         const authenticatedUser = await getOptionalAuthenticatedUser();
-        const normalizedPhone = contactPhone(phone, authenticatedUser?.country || 'CD');
+        const COLS = `id, role, phone, id_wallet, full_name, first_name, last_name, profession,
+                activity_description, address, city, province, country, birth_date, nationality,
+                language, profile_photo, cover_photo, verification_status, created_at`;
 
-        if (!normalizedPhone) {
-            return NextResponse.json(
-                {
-                    success: false,
-                    error:
-                        'Fournissez un numéro valide avec son indicatif international.'
-                },
-                { status: 400 }
+        // Le même profil public sert aussi à retrouver un compte par son ID wallet (ex. CI0100000002).
+        const isWalletId = /[A-Za-z]/.test(phone);
+        let matches: any[] = [];
+
+        if (isWalletId) {
+            const wallet = phone.replace(/\s+/g, '').toUpperCase();
+            if (wallet.length > 40) {
+                return NextResponse.json({ success: true, found: false, profile: null });
+            }
+            const { rows } = await db.query(
+                `SELECT ${COLS} FROM users WHERE UPPER(REPLACE(id_wallet,' ','')) = $1 LIMIT 1`,
+                [wallet]
             );
+            matches = rows;
+        } else {
+            const normalizedPhone = contactPhone(phone, authenticatedUser?.country || 'CD');
+            const digits = phone.replace(/\D/g, '');
+
+            if (!normalizedPhone && digits.length < 9) {
+                return NextResponse.json(
+                    {
+                        success: false,
+                        error:
+                            'Fournissez un numéro valide (avec ou sans indicatif) ou un ID wallet.'
+                    },
+                    { status: 400 }
+                );
+            }
+
+            if (normalizedPhone) {
+                const { rows } = await db.query(
+                    `SELECT ${COLS} FROM users WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') = ANY($1::text[])`,
+                    [contactCandidates(normalizedPhone, authenticatedUser?.country || 'CD')]
+                );
+                matches = rows.filter(row => contactPhone(row.phone || '', row.country) === normalizedPhone);
+            }
+
+            // Repli historique : les 9 derniers chiffres, accepté seulement s'ils désignent UN seul compte.
+            if (matches.length === 0 && digits.length >= 9) {
+                const { rows } = await db.query(
+                    `SELECT ${COLS} FROM users WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 9) = $1 LIMIT 2`,
+                    [digits.slice(-9)]
+                );
+                if (rows.length === 1) matches = rows;
+            }
         }
 
-        const { rows } = await db.query(
-            `
-            SELECT
-                id,
-                role,
-                phone,
-                id_wallet,
-                full_name,
-                first_name,
-                last_name,
-                profession,
-                activity_description,
-                address,
-                city,
-                province,
-                country,
-                birth_date,
-                nationality,
-                language,
-                profile_photo,
-                cover_photo,
-                verification_status,
-                created_at
-            FROM users
-            WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') = ANY($1::text[])
-            `,
-            [contactCandidates(normalizedPhone, authenticatedUser?.country || 'CD')]
-        );
-
-        const matches = rows.filter(row => contactPhone(row.phone || '', row.country) === normalizedPhone);
         if (matches.length !== 1) {
             return NextResponse.json({
                 success: true,
