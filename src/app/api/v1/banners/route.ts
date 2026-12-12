@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     const platform = ["android", "ios"].includes(url.searchParams.get("platform") || "") ? url.searchParams.get("platform")! : "all";
     const installed = Number(url.searchParams.get("version_code")) || 0;
     const { rows } = await db.query(
-      `SELECT id,placement,title,message,media_type,image_url,video_url,link_url,version_name,version_code,force_update,dismissible,repeat_hours,priority,ends_at
+      `SELECT id,placement,title,message,media_type,image_url,video_url,link_url,version_name,version_code,force_update,dismissible,repeat_hours,priority,ends_at,notify
        FROM app_banners
        WHERE active AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>NOW())
          AND (platform='all' OR platform=$1)
@@ -24,7 +24,17 @@ export async function GET(request: Request) {
       [platform],
     );
     const banners = rows.filter((b) => b.placement !== "update" || (b.version_code ?? 0) > installed);
-    const payload = JSON.stringify({ success: true, banners });
+    // Actualités publiées sur l'application main (flux lu par l'app pour les notifications en arrière-plan)
+    let news: any[] = [];
+    try {
+      const n = await db.query(
+        `SELECT id,slug,title,excerpt,cover_url,publish_at FROM main_articles
+         WHERE status='published' AND publish_at<=NOW() AND publish_at>NOW()-INTERVAL '14 days'
+         ORDER BY publish_at DESC,id DESC LIMIT 10`,
+      );
+      news = n.rows.map((r) => ({ id: r.id, title: r.title, excerpt: r.excerpt, cover_url: r.cover_url, publish_at: r.publish_at, url: "https://cashpay-all.com/article.html?slug=" + encodeURIComponent(r.slug) }));
+    } catch {}
+    const payload = JSON.stringify({ success: true, banners, news });
     const etag = '"' + crypto.createHash("sha1").update(payload).digest("hex").slice(0, 16) + '"';
     if (request.headers.get("if-none-match") === etag)
       return new NextResponse(null, { status: 304, headers: { ETag: etag, "Cache-Control": "public, max-age=120" } });
