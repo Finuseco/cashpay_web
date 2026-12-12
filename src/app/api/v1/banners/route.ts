@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     const platform = ["android", "ios"].includes(url.searchParams.get("platform") || "") ? url.searchParams.get("platform")! : "all";
     const installed = Number(url.searchParams.get("version_code")) || 0;
     const { rows } = await db.query(
-      `SELECT id,placement,title,message,media_type,image_url,video_url,link_url,version_name,version_code,force_update,dismissible,repeat_hours,priority,ends_at,notify
+      `SELECT id,placement,title,message,media_type,image_url,video_url,link_url,version_name,version_code,force_update,dismissible,repeat_hours,priority,ends_at,notify,title_en,message_en
        FROM app_banners
        WHERE active AND (starts_at IS NULL OR starts_at<=NOW()) AND (ends_at IS NULL OR ends_at>NOW())
          AND (platform='all' OR platform=$1)

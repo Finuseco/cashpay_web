@@ -48,16 +48,17 @@ export async function POST(request: Request) {
     const v = [b.placement, String(b.title ?? "").trim().slice(0, 120) || null, String(b.message ?? "").trim().slice(0, 500) || null,
       image, link, platform, String(b.version_name ?? "").trim().slice(0, 30) || null, Number(b.version_code) || null,
       !!b.force_update, b.dismissible === false ? false : true, Math.min(720, Math.max(0, Number(b.repeat_hours) || 24)),
-      Number(b.priority) || 0, b.active === false ? false : true, date(b.starts_at), date(b.ends_at), mediaType, video, b.notify === false ? false : true];
+      Number(b.priority) || 0, b.active === false ? false : true, date(b.starts_at), date(b.ends_at), mediaType, video, b.notify === false ? false : true,
+      String(b.title_en ?? "").trim().slice(0, 120) || null, String(b.message_en ?? "").trim().slice(0, 500) || null];
     if (id) {
       await db.query(
         `UPDATE app_banners SET placement=$1,title=$2,message=$3,image_url=COALESCE($4,image_url),link_url=$5,platform=$6,version_name=$7,version_code=$8,
-         force_update=$9,dismissible=$10,repeat_hours=$11,priority=$12,active=$13,starts_at=$14,ends_at=$15,media_type=$16,video_url=$17,notify=$18,updated_at=NOW() WHERE id=$19`, [...v, id]);
+         force_update=$9,dismissible=$10,repeat_hours=$11,priority=$12,active=$13,starts_at=$14,ends_at=$15,media_type=$16,video_url=$17,notify=$18,title_en=$19,message_en=$20,updated_at=NOW() WHERE id=$21`, [...v, id]);
       return NextResponse.json({ success: true, id });
     }
     const r = await db.query(
-      `INSERT INTO app_banners (placement,title,message,image_url,link_url,platform,version_name,version_code,force_update,dismissible,repeat_hours,priority,active,starts_at,ends_at,media_type,video_url,notify,created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`, [...v, Number(user.id)]);
+      `INSERT INTO app_banners (placement,title,message,image_url,link_url,platform,version_name,version_code,force_update,dismissible,repeat_hours,priority,active,starts_at,ends_at,media_type,video_url,notify,title_en,message_en,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`, [...v, Number(user.id)]);
     return NextResponse.json({ success: true, id: r.rows[0].id });
   } catch (e: any) { return fail(e); }
 }
