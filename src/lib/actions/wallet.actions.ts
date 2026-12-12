@@ -54,8 +54,22 @@ interface FeeTier {
 }
 
 import { GLOBAL_FEE_TYPES, MOBILE_MONEY_WD_TYPES } from '@/lib/fee-policy';
+import { applyPromotion } from '@/lib/fee-promotion';
 
+/** Frais de transaction : grille fee_structures, plafonnée par la promotion en cours (transfert, retrait). */
 export async function calculateTransactionFee(
+  amount: number,
+  currency: string,
+  transactionTypeCode: string,
+  countryIdentifier?: string | null,
+  connection?: PoolClient,
+  payerId?: number
+): Promise<number> {
+    const base = await baseTransactionFee(amount, currency, transactionTypeCode, countryIdentifier, connection, payerId);
+    return applyPromotion(base, amount, transactionTypeCode);
+}
+
+async function baseTransactionFee(
   amount: number,
   currency: string,
   transactionTypeCode: string,

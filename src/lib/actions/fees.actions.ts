@@ -4,6 +4,7 @@ import {enterpriseFeeWaived} from '@/lib/enterprise/policy';
 import { db } from '@/lib/db';
 import { countryToCode } from '@/lib/utils';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
+import { applyPromotion, activePromotionRate } from '@/lib/fee-promotion';
 import { GLOBAL_FEE_TYPES, MOBILE_MONEY_WD_TYPES } from '@/lib/fee-policy';
 export interface FeeTier { min: number; max: number; fee: string }
 export interface FeeStructure { transaction_type: string; currency: string; country_code: string; fee_tiers: FeeTier[] }
@@ -25,7 +26,7 @@ export async function getFeeStructuresForCountry(country: string): Promise<Recor
     const { rows } = await db.query('SELECT transaction_type, currency, country_code, fee_tiers FROM fee_structures WHERE country_code = $1 AND is_active = TRUE ORDER BY transaction_type, currency', [code]);
     return parseRows(rows).reduce((result, row) => { (result[row.transaction_type] ||= []).push(row); return result; }, {} as Record<string, FeeStructure[]>);
 }
-export async function getEffectiveFeeSchedule(): Promise<{ countryCode: string; fees: Record<string, FeeStructure[]> }> {
+export async function getEffectiveFeeSchedule(): Promise<{ countryCode: string; fees: Record<string, FeeStructure[]>; promotions: Record<string, number | null> }> {
     const user = await getAuthenticatedUser();
     if (!user) throw new Error('Connectez-vous pour consulter vos frais.');
     const code = countryToCode(user.country) || 'GBL';
@@ -42,7 +43,8 @@ export async function getEffectiveFeeSchedule(): Promise<{ countryCode: string; 
         if (rule) (fees[type] ||= []).push(rule);
     }
     if(await enterpriseFeeWaived(db,user.id,'TR')) for(const [type,structures] of Object.entries(fees)) if(!['ENTERPRISE_MONTHLY','PRODUCT_SALE_VAT','LRAC'].includes(type)) for(const structure of structures) structure.fee_tiers=structure.fee_tiers.map(tier=>({...tier,fee:'0'}));
-    return { countryCode: code, fees };
+    const promotions = { transfer: await activePromotionRate('transfer'), withdrawal: await activePromotionRate('withdrawal'), deposit: await activePromotionRate('deposit') };
+    return { countryCode: code, fees, promotions };
 }
 export async function getFee(args: { amount: number; currency: string; country: string; type: 'DEPOSIT' | 'WITHDRAWAL'; method: string }): Promise<{ success: boolean; fee?: number; total?: number; error?: string }> {
     try {
@@ -57,6 +59,7 @@ export async function getFee(args: { amount: number; currency: string; country: 
         const tier = structure?.fee_tiers.find(tier => args.amount >= tier.min && (tier.max === 0 || args.amount <= tier.max));
         if (!tier) throw new Error('Aucun tarif configuré pour cette opération.');
         const fee = tier.fee.endsWith('%') ? args.amount * Number.parseFloat(tier.fee) / 100 : Number(tier.fee);
-        return { success: true, fee, total: args.amount + fee };
+        const finalFee = await applyPromotion(fee, args.amount, type);
+        return { success: true, fee: finalFee, total: args.amount + finalFee };
     } catch (error) { return { success: false, error: error instanceof Error ? error.message : 'Tarif indisponible.' }; }
 }
