@@ -17,5 +17,9 @@
       "sizes": "512x512",
       "type": "image/png"
     }
+  ],
+  "prefer_related_applications": false,
+  "related_applications": [
+    { "platform": "play", "id": "com.aistudio.cashpay.auth" }
   ]
 }

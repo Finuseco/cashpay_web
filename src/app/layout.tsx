@@ -8,6 +8,8 @@ import { PageLoader } from '@/components/ui/page-loader';
 
 import { PushNotificationHandler } from '@/components/push-notification-handler';
 
+import { InstallAppPopup } from '@/components/install-app-popup';
+
 
 
 export const dynamicParams = true;
@@ -38,6 +40,7 @@ export default function RootLayout({
           <PageLoader />
           <PushNotificationHandler />
           {children}
+          <InstallAppPopup />
         </Providers>
       </body>
     </html>
