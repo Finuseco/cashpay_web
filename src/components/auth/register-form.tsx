@@ -41,7 +41,7 @@ import { LanguageSwitcher } from "@/components/ui/language-switcher";
 
 const formSchema = z.object({
   country: z.string({ required_error: "Veuillez sélectionner un pays." }),
-  phone: z.string().min(9, 'Le numéro de téléphone est requis.'),
+  phone: z.string().regex(/^\d{9}$/, 'Le numéro doit comporter exactement 9 chiffres (sans le 0).'),
   preferred_otp_channel: z.enum(['sms', 'whatsapp', 'email'], { required_error: "Veuillez choisir où recevoir le code." }),
   email: z.string().optional(),
   language: z.string({ required_error: "Veuillez sélectionner votre langue." }),
@@ -103,8 +103,8 @@ export function RegisterForm() {
 
   const handleVerifyPhone = async () => {
       const phoneValue = form.getValues('phone');
-      if (!phoneValue || phoneValue.length < 9) {
-          form.setError("phone", { type: "manual", message: "Le numéro doit comporter au moins 9 chiffres (sans le 0)." });
+      if (!phoneValue || phoneValue.length !== 9) {
+          form.setError("phone", { type: "manual", message: "Le numéro doit comporter exactement 9 chiffres (sans le 0)." });
           return;
       }
       
@@ -224,7 +224,7 @@ export function RegisterForm() {
                             </Popover>
                              <div className="w-full">
                                 <div className="flex items-center gap-2">
-                                  <FormControl><Input type="tel" placeholder="812345678" className="rounded-l-none h-12" {...field} onChange={(e) => { field.onChange(e); setIsPhoneVerified(false); }} /></FormControl>
+                                  <FormControl><Input type="tel" inputMode="numeric" maxLength={9} placeholder="812345678" className="rounded-l-none h-12" {...field} onChange={(e) => { field.onChange(e.target.value.replace(/\D/g, '').slice(0, 9)); setIsPhoneVerified(false); }} /></FormControl>
                                   <Button type="button" onClick={handleVerifyPhone} disabled={isVerifying || !field.value} variant="secondary" className="h-12 w-12 p-0">
                                       {isVerifying ? <Loader2 className="animate-spin h-5 w-5"/> : <Search className="h-5 w-5" />}
                                   </Button>
