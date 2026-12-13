@@ -59,6 +59,14 @@ function normalizeEmail(value: unknown): string | null {
     return email.toLowerCase();
 }
 
+/** Le serveur stocke le numéro sans « + » ni tiret (voir la connexion) : on normalise ici pour toutes les étapes. */
+function digitsPhone(value: unknown): string | null {
+    const raw = cleanString(value);
+    if (!raw) return null;
+    const digits = raw.replace(/\D/g, '');
+    return digits || null;
+}
+
 function isValidEmail(email: string): boolean {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
@@ -100,7 +108,7 @@ export async function POST(request: Request) {
          * elle-même le pays.
          */
         if (action === 'start') {
-            const phone = cleanString(body?.phone);
+            const phone = digitsPhone(body?.phone);
             const preferredOtpChannel = cleanString(body?.preferred_otp_channel);
 
             if (!phone || !preferredOtpChannel) {
@@ -163,7 +171,7 @@ export async function POST(request: Request) {
         }
 
         if (action === 'verify_phone') {
-            const phone = cleanString(body?.phone);
+            const phone = digitsPhone(body?.phone);
             const otp = cleanString(body?.otp);
 
             if (!phone || !otp) {
@@ -297,7 +305,7 @@ export async function POST(request: Request) {
          * ============================================================
          */
         if (action === 'complete') {
-            const phone = cleanString(body?.phone);
+            const phone = digitsPhone(body?.phone);
             const countryCode = cleanString(body?.countryCode);
             const country = cleanString(body?.country);
             const accountType = cleanString(body?.account_type);
