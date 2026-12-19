@@ -225,7 +225,29 @@ export async function addMemberToGroup(groupId: number, currentUserId: number, n
 
         await connection.query("INSERT INTO group_members (group_id, user_id, role, status) VALUES ($1, $2, 'member', 'active')", [groupId, newMemberUserId]);
 
+        const { rows: info } = await connection.query(
+            `SELECT g.name AS group_name, a.full_name AS adder_name
+               FROM groups g, users a WHERE g.id = $1 AND a.id = $2`, [groupId, currentUserId]);
+
         await connection.query('COMMIT');
+
+        // Notification du membre ajouté (ne bloque jamais l'ajout en cas d'échec)
+        try {
+            const groupName = info[0]?.group_name || 'un groupe';
+            const adder = info[0]?.adder_name || 'Un membre';
+            const text = `${adder} vous a ajouté au groupe « ${groupName} ». Vous pouvez voir son solde, ses cotisations et ses transactions dans Services > Groupes.`;
+            await db.query(
+                "INSERT INTO notifications (user_id, title, description, type, link, is_read) VALUES ($1, $2, $3, 'general', $4, FALSE)",
+                [newMemberUserId, 'Ajouté à un groupe', text, `/groups/${groupId}`]);
+            if ((userToAdd as any).email) {
+                await sendEmail((userToAdd as any).email, 'Vous avez été ajouté à un groupe CashPay', 'general', {
+                    title: 'Ajouté à un groupe', greeting: `Bonjour ${(userToAdd as any).full_name || ''}`.trim(),
+                    message: text, signature: "L'équipe CashPay All",
+                });
+            }
+        } catch (notifyError) {
+            console.error('[groups] notification membre ajouté', notifyError);
+        }
         return { success: true };
     } catch (error: any) {
         await connection.query('ROLLBACK');
