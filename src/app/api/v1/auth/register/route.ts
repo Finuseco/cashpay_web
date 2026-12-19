@@ -136,6 +136,28 @@ export async function POST(request: Request) {
                 );
             }
 
+            const startEmail = normalizeEmail(body?.email);
+            if (startEmail) {
+                if (!isValidEmail(startEmail)) {
+                    return NextResponse.json(
+                        { success: false, error: 'Adresse e-mail invalide.', code: 'EMAIL_INVALID' },
+                        { status: 400 }
+                    );
+                }
+                const emailCheck = await checkAvailability('email', startEmail);
+                if (!emailCheck.available) {
+                    const taken = (emailCheck as any).code === 'EMAIL_ALREADY_REGISTERED';
+                    return NextResponse.json(
+                        {
+                            success: false,
+                            error: emailCheck.error || 'Cette adresse e-mail est déjà liée à un compte.',
+                            code: taken ? 'EMAIL_ALREADY_REGISTERED' : 'EMAIL_CHECK_FAILED',
+                        },
+                        { status: taken ? 409 : 503 }
+                    );
+                }
+            }
+
             const otpResult = await sendRegistrationOtp(
                 phone,
                 preferredOtpChannel as 'sms' | 'whatsapp' | 'email',
@@ -222,7 +244,8 @@ export async function POST(request: Request) {
                         success: false,
                         error:
                             availability.error ||
-                            'Cette adresse e-mail est déjà utilisée.',
+                            'Cette adresse e-mail est déjà liée à un compte.',
+                        code: 'EMAIL_ALREADY_REGISTERED',
                     },
                     { status: 409 }
                 );
@@ -357,7 +380,8 @@ export async function POST(request: Request) {
                             success: false,
                             error:
                                 availability.error ||
-                                'Cette adresse e-mail est déjà utilisée.',
+                                'Cette adresse e-mail est déjà liée à un compte.',
+                            code: 'EMAIL_ALREADY_REGISTERED',
                         },
                         { status: 409 }
                     );

@@ -36,14 +36,18 @@ export async function checkAvailability(type: 'email' | 'id_number', value: stri
     try {
         let query = '';
         if (type === 'email') {
-            query = 'SELECT id FROM users WHERE email = $1';
+            // Insensible à la casse et aux espaces : Jean@x.com = jean@x.com
+            query = "SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM($1)) LIMIT 1";
         } else {
             query = 'SELECT id FROM user_documents WHERE id_number = $1';
         }
         const { rows } = await db.query(query, [value]);
+        if (rows.length > 0 && type === 'email') {
+            return { available: false, code: 'EMAIL_ALREADY_REGISTERED', error: 'Cette adresse e-mail est déjà liée à un compte. Connectez-vous ou utilisez une autre adresse.' };
+        }
         return { available: rows.length === 0 };
     } catch (e) {
-        return { available: false, error: "Erreur de vérification." };
+        return { available: false, code: 'CHECK_FAILED', error: "Vérification impossible pour le moment. Réessayez." };
     }
 }
 

@@ -63,6 +63,14 @@ export async function POST(request: Request) {
     const id_wallet = `${countryCode}${agencyCode}${clientSequence}`;
     // --- END ---
 
+    const cleanEmail = data.email ? String(data.email).trim().toLowerCase() : null;
+    if (cleanEmail) {
+        const dup = await connection.query('SELECT 1 FROM users WHERE LOWER(TRIM(email)) = $1 LIMIT 1', [cleanEmail]);
+        if (dup.rows.length > 0) {
+            throw new Error('Cette adresse e-mail est déjà liée à un compte.');
+        }
+    }
+
     const userId = randomUUID();
     const pinHash = await bcrypt.hash(data.pin, 10);
 
@@ -77,7 +85,7 @@ export async function POST(request: Request) {
         first_name: data.firstName,
         last_name: data.lastName,
         phone: data.phone,
-        email: data.email || null,
+        email: cleanEmail,
         pin_hash: pinHash,
         country: data.country,
         created_at: new Date(),
