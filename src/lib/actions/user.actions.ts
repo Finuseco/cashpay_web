@@ -1037,6 +1037,10 @@ export async function updateUser({ userId, updates, pin }: UpdateUserArgs): Prom
         const lastName = updates.last_name || existingUser.last_name;
         if (updates.first_name !== undefined || updates.last_name !== undefined) updates.full_name = [firstName, lastName].filter(Boolean).join(' ');
 
+        // Les noms de colonnes viennent de clés d'objet : on n'accepte que des identifiants simples (anti-injection SQL).
+        for (const key of Object.keys(updates)) {
+            if (!/^[a-z][a-z0-9_]{0,40}$/i.test(key)) throw new Error('Champ invalide.');
+        }
         const setClauses = Object.keys(updates).map((key, i) => `${key.toLowerCase()} = $${i + 1}`);
         const values = Object.values(updates);
 

@@ -342,6 +342,53 @@ export async function PATCH(
             delete requestedUpdates.fullName;
         }
 
+        // L'application envoie le nom complet : on le répartit en prénom / nom (sinon la modification serait ignorée).
+        if (typeof requestedUpdates.full_name === 'string') {
+            const parts = requestedUpdates.full_name.trim().split(/\s+/).filter(Boolean);
+            if (parts.length >= 1 && requestedUpdates.first_name === undefined && requestedUpdates.last_name === undefined) {
+                requestedUpdates.first_name = parts[0];
+                if (parts.length > 1) requestedUpdates.last_name = parts.slice(1).join(' ');
+            }
+            delete requestedUpdates.full_name;
+        }
+
+        // Liste blanche : seuls ces champs peuvent être modifiés depuis le profil.
+        // Le numéro de téléphone, le rôle, les soldes, le PIN, etc. ne passent jamais par ici.
+        const EDITABLE_FIELDS = new Set([
+            'full_name', 'first_name', 'middle_name', 'last_name', 'gender', 'birth_date',
+            'marital_status', 'nationality', 'city', 'address', 'profession', 'language',
+            'company_name', 'profile_photo', 'cover_photo'
+        ]);
+        if (
+            Object.prototype.hasOwnProperty.call(requestedUpdates, 'phone') &&
+            String(requestedUpdates.phone ?? '').replace(/\D/g, '') ===
+                String((user as any).phone ?? '').replace(/\D/g, '')
+        ) {
+            delete requestedUpdates.phone; // champ renvoyé tel quel par l'application : on l'ignore
+        }
+        if (Object.prototype.hasOwnProperty.call(requestedUpdates, 'phone')) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    code: 'PHONE_CHANGE_NOT_ALLOWED',
+                    error: 'Le numéro de téléphone ne peut pas être modifié ici. Faites une demande de changement de numéro.'
+                },
+                { status: 400 }
+            );
+        }
+        for (const key of Object.keys(requestedUpdates)) {
+            const value = requestedUpdates[key];
+            if (!EDITABLE_FIELDS.has(key) || (value !== null && typeof value !== 'string')) {
+                return NextResponse.json(
+                    { success: false, error: 'Certaines données ne peuvent pas être modifiées.' },
+                    { status: 400 }
+                );
+            }
+            if (typeof value === 'string' && value.length > 200 && !key.endsWith('_photo')) {
+                return NextResponse.json({ success: false, error: 'Une valeur est trop longue.' }, { status: 400 });
+            }
+        }
+
         if (!pin) {
             return NextResponse.json(
                 {
@@ -391,7 +438,7 @@ export async function PATCH(
                 {
                     success: false,
                     error:
-                        'Les images du profil doivent être gérées par l’API média.',
+                        'Pour changer votre photo, utilisez l’option « Changer la photo » de votre profil.',
                     media: {
                         endpoint:
                             MEDIA_API_URL,
