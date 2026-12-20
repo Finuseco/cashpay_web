@@ -24,11 +24,22 @@ export async function GET(request: Request) {
       [platform],
     );
     // Annonce liée à une version : masquée dès que la version installée est égale ou plus récente.
-    const banners = rows.filter((b) => {
+    // Référence = nom de version saisi (ex. 14.1) si l'app envoie le sien, sinon le code.
+    const installedName = (url.searchParams.get("version_name") || "").trim();
+    const nums = (v: string) => (v.match(/\d+/g) || []).map(Number);
+    const cmp = (x: string, y: string) => {
+      const a = nums(x), b = nums(y);
+      for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] || 0) - (b[i] || 0); if (d) return d; }
+      return 0;
+    };
+    const upToDate = (b: any) => {
+      const vn = String(b.version_name || "").trim();
       const vc = Number(b.version_code) || 0;
-      if (b.placement === "update") return vc > installed;
-      return !(vc > 0 && installed > 0 && installed >= vc);
-    });
+      if (vn && installedName) return cmp(installedName, vn) >= 0;
+      if (vc > 0 && installed > 0) return installed >= vc;
+      return false;
+    };
+    const banners = rows.filter((b) => !upToDate(b));
     // Actualités publiées sur l'application main (flux lu par l'app pour les notifications en arrière-plan)
     let news: any[] = [];
     try {
