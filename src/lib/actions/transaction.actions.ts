@@ -206,7 +206,7 @@ export async function createTransaction(args: CreateTransactionArgs): Promise<{ 
         }
 
         // 3. Calcul des Frais (Souverains)
-        const isCreditTransaction = ['DP', 'WG', 'LP', 'RW', 'INTL_CLAIM', 'PUB_EARN', 'DP_CRYPTO', 'DP_CARD', 'DP_PAYPAL', 'GROUP_CONTRIBUTION', 'REF_REWARD'].includes(typeCode);
+        const isCreditTransaction = ['DP', 'WG', 'LP', 'RW', 'INTL_CLAIM', 'PUB_EARN', 'DP_CRYPTO', 'DP_CARD', 'DP_PAYPAL', 'REF_REWARD'].includes(typeCode);
         const effectiveTypeCode = isPayment ? 'TR' : typeCode;
 
         let feeNum = 0;
@@ -215,6 +215,8 @@ export async function createTransaction(args: CreateTransactionArgs): Promise<{ 
             !isCreditTransaction &&
             typeCode !== 'EXCHANGE' &&
             typeCode !== 'AGENT_SUB' &&
+            typeCode !== 'GROUP_CONTRIBUTION' &&
+            typeCode !== 'GROUP_DEPOSIT' &&
             typeCode !== 'POS_SALE' &&
             !typeCode.startsWith('BUY_CARDS') &&
             !(args.enterpriseBillingContext && args.enterpriseBillingContext === ENTERPRISE_BILLING_CONTEXT)
@@ -286,7 +288,7 @@ export async function createTransaction(args: CreateTransactionArgs): Promise<{ 
         let receiverNewBalance: number | undefined;
 
         const isInternalCredit = status === 'Completed' && ['TR', 'PAYMENT', 'WG', 'POS_SALE', 'SALE', 'TICKET_BUY', 'MKTG_FEE',
-  'DP_AGENT', 'GROUP_CONTRIBUTION', 'REF_REWARD'].includes(typeCode);
+  'DP_AGENT', 'GROUP_CONTRIBUTION', 'GROUP_DEPOSIT', 'REF_REWARD'].includes(typeCode);
 
         if (isInternalCredit && (receiverIdToUse || receiverWalletId)) {
             let creditAmount = amount; // On crédite le montant original en devise originale
@@ -429,7 +431,7 @@ export async function getUserTransactions(userId: number, limit: number = 20, da
             const isHsmCreation = (typeCode === 'HSM_LOCK' || typeCode === 'B2B_HSM_ISSUE');
             const isHsmRecovery = row.metadata?.hsm_recovery === true;
             
-            const isCreditType = ['DP', 'WG', 'LP', 'RW', 'INTL_CLAIM', 'PUB_EARN', 'DP_CRYPTO', 'DP_CARD', 'DP_PAYPAL', 'GROUP_CONTRIBUTION', 'REF_REWARD'].includes(typeCode);
+            const isCreditType = ['DP', 'WG', 'LP', 'RW', 'INTL_CLAIM', 'PUB_EARN', 'DP_CRYPTO', 'DP_CARD', 'DP_PAYPAL', 'REF_REWARD'].includes(typeCode);
             const isReceiver = row.receiver_id === userId || (row.receiver_wallet_id === row.id_wallet);
             
             let type: "sent" | "received" = (isCreditType || isReceiver) ? 'received' : 'sent';

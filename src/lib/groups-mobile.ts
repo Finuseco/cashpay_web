@@ -1,4 +1,5 @@
 import { db } from '@/lib/db';
+import { ensureGroupDepositColumns } from '@/lib/group-deposits';
 
 export class GroupApiError extends Error {
   status: number;
@@ -37,14 +38,17 @@ export async function groupDetail(groupId: number, userId: number) {
     `SELECT u.id, u.full_name, u.profile_photo, u.phone, u.id_wallet, gm.role
        FROM group_members gm JOIN users u ON u.id=gm.user_id
       WHERE gm.group_id=$1 AND gm.status='active' ORDER BY gm.role, u.full_name`, [groupId])).rows;
+  await ensureGroupDepositColumns();
   const txs = (await db.query(
-    `SELECT gt.id, gt.type, gt.amount, gt.currency, gt.description, gt.created_at, u.full_name AS user_name
+    `SELECT gt.id, gt.type, gt.amount, gt.currency, gt.description, gt.created_at, COALESCE(gt.depositor_name, u.full_name) AS user_name
        FROM group_transactions gt LEFT JOIN users u ON u.id=gt.user_id
       WHERE gt.group_id=$1 ORDER BY gt.created_at DESC LIMIT 100`, [groupId])).rows;
   const contributions = (await db.query(
-    `SELECT u.id, u.full_name, COALESCE(SUM(gt.amount),0) AS total
-       FROM group_transactions gt JOIN users u ON u.id=gt.user_id
-      WHERE gt.group_id=$1 AND gt.type='contribution' GROUP BY u.id, u.full_name ORDER BY total DESC LIMIT 100`, [groupId])).rows;
+    `SELECT COALESCE(CASE WHEN gt.depositor_name IS NULL THEN gt.user_id END, 0) AS id,
+            COALESCE(gt.depositor_name, u.full_name) AS full_name, COALESCE(SUM(gt.amount),0) AS total
+       FROM group_transactions gt LEFT JOIN users u ON u.id=gt.user_id
+      WHERE gt.group_id=$1 AND gt.type='contribution'
+      GROUP BY 1, 2 ORDER BY total DESC LIMIT 100`, [groupId])).rows;
   return {
     id: Number(g.id), name: g.name, description: g.description, photoUrl: g.photo_url, currency: g.currency,
     walletId: g.group_wallet_id, balance: Number(g.balance), createdAt: g.created_at, myRole: role,

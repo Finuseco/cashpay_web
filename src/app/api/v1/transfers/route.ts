@@ -16,6 +16,7 @@ import { prepareBitcoinTransfer } from '@/lib/actions/bitcoin-transfer.actions';
 import { formatUser, countryToCode, generateReferenceCode } from '@/lib/utils';
 import { countries } from '@/lib/countries';
 import type { User } from '@/lib/types';
+import { isGroupWalletId, memberTransferToGroup, GroupDepositError } from '@/lib/group-deposits';
 
 export const dynamic = 'force-dynamic';
 
@@ -1241,6 +1242,35 @@ export async function POST(
                 },
                 { status: 400 }
             );
+        }
+
+        // Compte groupe (GRxxxxxxxx) : réservé aux membres, le nom du membre est consigné.
+        if (isGroupWalletId(receiverWalletId)) {
+            try {
+                const r = await memberTransferToGroup({
+                    userId, groupWalletId: receiverWalletId, amount, currency, pin, preview,
+                    note: typeof body?.reference === 'string' ? body.reference : undefined,
+                });
+                if (r.preview) {
+                    return NextResponse.json({
+                        success: true, message: `Cotisation au groupe ${r.group.name} :`,
+                        amount, currency, fee: 0, totalDebit: r.amount,
+                        recipient: { type: 'group', name: r.group.name, walletId: r.group.walletId },
+                    });
+                }
+                return NextResponse.json({
+                    success: true, status: 201,
+                    transaction: {
+                        id: r.transactionId, reference: r.reference, amount, currency: { code: currency },
+                        receiverWalletId: r.group.walletId, fee: 0, senderNewBalance: r.newBalance,
+                    },
+                }, { status: 201 });
+            } catch (e: any) {
+                if (e instanceof GroupDepositError) {
+                    return NextResponse.json({ success: false, error: e.message }, { status: e.status });
+                }
+                throw e;
+            }
         }
 
         const prepared =

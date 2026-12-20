@@ -1,6 +1,7 @@
 import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
+import { isGroupWalletId, findGroupByWallet, agentDepositToGroup, cleanDepositorName, GroupDepositError } from '@/lib/group-deposits';
 import {
   getUssdRecipientInfo,
   getUssdBalance,
@@ -80,6 +81,19 @@ function insufficientBalanceResponse(
 }
 
 async function getClient(clientRef: string) {
+  // Compte groupe : le « client » est le groupe lui-même.
+  if (isGroupWalletId(clientRef)) {
+    const g = await findGroupByWallet(clientRef);
+    if (!g) return { success: false, error: 'Compte groupe introuvable.' };
+    return {
+      success: true,
+      client: {
+        success: true, userId: null, walletId: g.walletId, phone: null,
+        firstName: g.name, fullName: g.name, role: null, status: 'active',
+        isGroup: true, groupCurrency: g.currency, requiresDepositorName: true,
+      } as any,
+    };
+  }
   const clientInfo = await getUssdRecipientInfo(clientRef);
 
   if (!clientInfo?.success) {
@@ -340,6 +354,7 @@ export async function POST(req: NextRequest) {
         client: {
           userId:
             clientResult.client.userId,
+          isGroup: !!(clientResult.client as any).isGroup,
           walletId:
             clientResult.client.walletId,
           firstName:
@@ -397,6 +412,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
+            if ((clientResult.client as any).isGroup) {
+        if ((clientResult.client as any).groupCurrency !== currency) {
+          return errorResponse(`Ce groupe reçoit uniquement des dépôts en ${(clientResult.client as any).groupCurrency}.`);
+        }
+        try { cleanDepositorName(body?.depositorName); }
+        catch (e: any) { return errorResponse(e.message); }
+      }
+
       const balance = money(
         await getUssdBalance(
           user.id,
@@ -427,6 +450,7 @@ export async function POST(req: NextRequest) {
         client: {
           userId:
             clientResult.client.userId,
+          isGroup: !!(clientResult.client as any).isGroup,
           walletId:
             clientResult.client.walletId,
           firstName:
@@ -517,14 +541,26 @@ export async function POST(req: NextRequest) {
       /*
        * Exécution du moteur financier existant.
        */
-      const result =
-        await executeAgentDeposit(
+      let result: any;
+      if (isGroupWalletId(clientRef)) {
+        try {
+          result = { success: true, ...(await agentDepositToGroup({
+            agentId: Number(user.id), groupWalletId: clientRef, amount, currency, pin,
+            depositorName: body?.depositorName, depositorPhone: body?.depositorPhone,
+          })) };
+        } catch (e: any) {
+          if (!(e instanceof GroupDepositError)) throw e;
+          result = { success: false, error: e.message };
+        }
+      } else {
+        result = await executeAgentDeposit(
           user as any,
           clientRef,
           amount,
           currency,
           pin
         );
+      }
 
       /*
        * PIN incorrect.
@@ -598,6 +634,7 @@ export async function POST(req: NextRequest) {
         client: {
           userId:
             clientResult.client.userId,
+          isGroup: !!(clientResult.client as any).isGroup,
           walletId:
             clientResult.client.walletId,
           phone:
