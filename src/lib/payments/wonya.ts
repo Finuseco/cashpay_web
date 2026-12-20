@@ -123,6 +123,8 @@ export async function startWonyaPayment(input: {
     operator: string;
     requestId?: string;
     partnerPayment?: boolean;
+    /** Informations ajoutées au paiement (ex. financement par un compte groupe). Ne remplace jamais channel/wonyaType. */
+    extraMetadata?: Record<string, unknown>;
 }): Promise<WonyaResult> {
     const { user, type, typeCode, amount, currency, operator, requestId, partnerPayment = false } = input;
     if (!partnerPayment && !isRdc(user.country)) {
@@ -180,7 +182,7 @@ export async function startWonyaPayment(input: {
                 user, typeCode, amount, currency, description, connection,
                 status: 'Pending',
                 referenceCode: reference,
-                metadata: { channel: 'WONYA', wonyaType: type, method: 'mobile_money', phoneNumber, operator, partnerPayment },
+                metadata: { ...(input.extraMetadata ?? {}), channel: 'WONYA', wonyaType: type, method: 'mobile_money', phoneNumber, operator, partnerPayment },
             });
             if (!result.success) {
                 await connection.query('ROLLBACK');
@@ -280,6 +282,32 @@ async function settleWonyaPayment(
                     [locked.currency, locked.amount, fee, PAYOUT_SUSPENSE_WALLET_ID]
                 );
                 if (suspense.rowCount !== 1) throw new Error('Portefeuille de cantonnement introuvable.');
+                // Paiement financé par un compte groupe : l'échec rend les fonds au groupe (et non à l'administrateur).
+                const gf = locked.metadata.groupFunding as { groupWalletId?: string; groupId?: number } | undefined;
+                if (gf?.groupWalletId && failed) {
+                    const back = Number(locked.amount) + Number(fee);
+                    const out = await connection.query(
+                        `UPDATE wallets SET balances = jsonb_set(COALESCE(balances, '{}'::jsonb), ARRAY[$1::text],
+                            to_jsonb(COALESCE((balances ->> $1)::numeric, 0) - $2::numeric))
+                         WHERE user_id = $3 AND id_wallet = $4 AND COALESCE((balances ->> $1)::numeric, 0) >= $2::numeric`,
+                        [locked.currency, back, locked.sender_id, locked.sender_wallet_id]
+                    );
+                    if (out.rowCount === 1) {
+                        await connection.query(
+                            `UPDATE wallets SET balances = jsonb_set(COALESCE(balances, '{}'::jsonb), ARRAY[$1::text],
+                                to_jsonb(COALESCE((balances ->> $1)::numeric, 0) + $2::numeric)) WHERE id_wallet = $3`,
+                            [locked.currency, back, gf.groupWalletId]
+                        );
+                        await connection.query(
+                            `INSERT INTO group_transactions (group_id, user_id, type, amount, currency, description, destination)
+                             VALUES ($1, $2, 'refund', $3, $4, $5, $6)`,
+                            [gf.groupId, locked.sender_id, back, locked.currency,
+                                'Remboursement : décaissement Mobile Money non abouti', String(locked.metadata.phoneNumber || '')]
+                        );
+                    } else {
+                        console.error('[Wonya] Remboursement groupe impossible (fonds déjà utilisés)', locked.reference_code);
+                    }
+                }
             }
         }
         const details = JSON.stringify({

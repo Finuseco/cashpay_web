@@ -34,7 +34,7 @@ export async function groupDetail(groupId: number, userId: number) {
             COALESCE((w.balances->>g.currency)::numeric, 0) AS balance
        FROM groups g LEFT JOIN wallets w ON w.id_wallet=g.group_wallet_id WHERE g.id=$1`, [groupId])).rows[0];
   const members = (await db.query(
-    `SELECT u.id, u.full_name, u.profile_photo, u.phone, gm.role
+    `SELECT u.id, u.full_name, u.profile_photo, u.phone, u.id_wallet, gm.role
        FROM group_members gm JOIN users u ON u.id=gm.user_id
       WHERE gm.group_id=$1 AND gm.status='active' ORDER BY gm.role, u.full_name`, [groupId])).rows;
   const txs = (await db.query(
@@ -48,7 +48,8 @@ export async function groupDetail(groupId: number, userId: number) {
   return {
     id: Number(g.id), name: g.name, description: g.description, photoUrl: g.photo_url, currency: g.currency,
     walletId: g.group_wallet_id, balance: Number(g.balance), createdAt: g.created_at, myRole: role,
-    members: members.map(m => ({ id: Number(m.id), fullName: m.full_name, photo: m.profile_photo, role: m.role })),
+    members: members.map(m => ({ id: Number(m.id), fullName: m.full_name, photo: m.profile_photo, role: m.role,
+      ...(role === 'admin' ? { walletId: m.id_wallet } : {}) })),
     transactions: txs.map(t => ({
       id: Number(t.id), type: t.type, amount: Number(t.amount), currency: t.currency,
       description: t.description, createdAt: t.created_at, userName: t.user_name,
