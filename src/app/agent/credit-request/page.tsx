@@ -32,9 +32,9 @@ export default function AgentCreditRequestPage() {
   };
 
   const num = Number(amount);
-  const rate = duration ? info?.guaranteeRates?.[duration] : undefined;
-  const required = rate !== undefined && num > 0 ? Math.round(num * rate * 100) / 100 : 0;
-  const enough = info ? info.balance + 0.005 >= required : false;
+  // Plus de caution : plafond selon l'éligibilité du client (transactions), équivalent 50 USD par palier.
+  const maxAmount: number | null = info?.unlimited ? null : (info?.maxAmount ?? null);
+  const enough = info ? (maxAmount === null || num <= maxAmount + 0.005) : false;
   const canSubmit = !!info?.eligible && !!duration && num > 0 && enough && pin.length === 4 && !busy;
 
   const submit = async () => {
@@ -54,7 +54,7 @@ export default function AgentCreditRequestPage() {
     <div className="mx-auto max-w-xl space-y-4">
       <div>
         <h1 className="text-2xl font-bold">Demande de crédit pour un client</h1>
-        <p className="text-sm text-muted-foreground">Le client doit disposer de la caution exigée sur son compte. La demande suit ensuite l’approbation habituelle.</p>
+        <p className="text-sm text-muted-foreground">Aucune caution n’est exigée : le client doit avoir réalisé 5 dépôts, 5 retraits et 5 transferts. La demande suit ensuite l’approbation habituelle.</p>
       </div>
 
       <Card>
@@ -91,7 +91,7 @@ export default function AgentCreditRequestPage() {
                     {info.durations.map((d: number) => (
                       <div key={d} className="flex items-center gap-2">
                         <RadioGroupItem value={String(d)} id={`dur-${d}`} />
-                        <Label htmlFor={`dur-${d}`}>{d} mois — intérêt {info.interestRates[d]} % · caution {(Number(info.guaranteeRates[d] ?? 0) * 100).toFixed(0)} %</Label>
+                        <Label htmlFor={`dur-${d}`}>{d} mois — intérêt {info.interestRates[d]} %</Label>
                       </div>
                     ))}
                   </RadioGroup>
@@ -99,9 +99,9 @@ export default function AgentCreditRequestPage() {
                 <div className="space-y-2">
                   <Label htmlFor="amount">Montant demandé ({currency})</Label>
                   <Input id="amount" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value.replace(/[^0-9.]/g, ''))} />
-                  {num > 0 && rate !== undefined && (
+                  {info?.eligibility && (
                     <p className={`text-xs ${enough ? 'text-muted-foreground' : 'text-destructive'}`}>
-                      <ShieldCheck className="inline h-3 w-3 mr-1" />Caution requise : {required.toFixed(2)} {currency} — {enough ? 'solde suffisant' : 'solde insuffisant'}
+                      <ShieldCheck className="inline h-3 w-3 mr-1" />Éligibilité {info.eligibility.percent} % — plafond : {info.unlimited ? 'illimité' : maxAmount !== null ? `${maxAmount.toLocaleString('fr-FR')} ${currency}` : 'indisponible'}
                     </p>
                   )}
                 </div>

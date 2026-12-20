@@ -1,4 +1,5 @@
 'use server';
+import { assertLoanAllowed, getEligibilityProgress, getLoanLimits } from '@/lib/loan-eligibility';
 import { isAgentRole } from '@/lib/roles';
 import {requireSuperAgent,assertManagedUser,countryIdentity} from '@/lib/super-agent-access';
 import {readLoanPayment} from '@/lib/loan-payment-intent';
@@ -191,6 +192,9 @@ export async function getLoanOffer(userId: number, currency: string): Promise<{
     interestRate?: number;
     interestRates?: Record<number,number>;
     durations: number[];
+    eligibility?: Awaited<ReturnType<typeof getEligibilityProgress>>;
+    maxAmount?: number | null;
+    unlimited?: boolean;
 }> {
     try {
         const normalizedCurrency = String(currency || '').toUpperCase();
@@ -223,7 +227,18 @@ export async function getLoanOffer(userId: number, currency: string): Promise<{
         const defaults = repaidCount <= 0 ? [1] : repaidCount === 1 ? [1,3] : repaidCount === 2 ? [1,3,6] : repaidCount === 3 ? [1,3,6,12] : [1,3,6,12,24];
         const durations = [...new Set((configured.length ? configured : defaults).filter(x => x >= 1 && Number.isFinite(configuredRates[x])))].sort((a,b)=>a-b);
         if(!durations.length)return {eligible:false,reason:'Aucune durée configurée.',currency:normalizedCurrency,balance,guaranteeRate:0.20,durations:[]};
-        return { eligible: true, currency: normalizedCurrency, balance, guaranteeRate: await loanGuaranteeRate(db, durations[0]), interestRate:configuredRates[durations[0]], interestRates:configuredRates, durations };
+        // Sans caution : l'éligibilité vient des transactions (5 dépôts, 5 retraits, 5 transferts).
+        const eligibility = await getEligibilityProgress(userId);
+        const allLimits = await getLoanLimits(userId, eligibility.level);
+        const lim = allLimits.limits[normalizedCurrency];
+        if (!eligibility.eligible) {
+            const parts: string[] = [];
+            if (eligibility.missing.deposits) parts.push(`${eligibility.missing.deposits} dépôt(s)`);
+            if (eligibility.missing.withdrawals) parts.push(`${eligibility.missing.withdrawals} retrait(s)`);
+            if (eligibility.missing.transfers) parts.push(`${eligibility.missing.transfers} transfert(s)`);
+            return { eligible: false, reason: `Éligibilité ${eligibility.percent} % : il vous manque ${parts.join(', ')}.`, currency: normalizedCurrency, balance, guaranteeRate: 0, durations, eligibility };
+        }
+        return { eligible: true, currency: normalizedCurrency, balance, guaranteeRate: 0, interestRate:configuredRates[durations[0]], interestRates:configuredRates, durations, eligibility, maxAmount: lim?.maxAmount ?? null, unlimited: Boolean(lim?.unlimited) };
     } catch (error) {
         await handleDbError(error, 'checking loan eligibility');
         return { eligible: false, reason: 'Service LoanMe indisponible.', currency: String(currency || '').toUpperCase(), balance: 0, guaranteeRate: 0.20, durations: [] };
@@ -259,13 +274,8 @@ export async function createLoanApplication(args: CreateLoanArgs): Promise<{ suc
 
         const { rows: walletRows } = await connection.query('SELECT balances FROM wallets WHERE user_id=$1::integer FOR UPDATE', [user.id]);
         if (!walletRows.length) throw new Error('Portefeuille de l’utilisateur introuvable.');
-        const balances = typeof walletRows[0].balances === 'string' ? JSON.parse(walletRows[0].balances) : (walletRows[0].balances || {});
-        const balance = money(balances[normalizedCurrency]);
-        const guaranteeRate = await loanGuaranteeRate(connection, durationMonths);
-        const guarantee = roundMoney(requestedAmount * guaranteeRate);
-        if (balance + 0.005 < guarantee) {
-            throw new Error(`Solde de garantie insuffisant. Il faut au moins ${guarantee.toFixed(2)} ${normalizedCurrency} (${(guaranteeRate*100).toFixed(0)}% du montant demandé). Votre solde est de ${balance.toFixed(2)} ${normalizedCurrency}.`);
-        }
+        // Plus de caution : l'éligibilité dépend des transactions réalisées (5 dépôts, 5 retraits, 5 transferts).
+        await assertLoanAllowed(user.id, normalizedCurrency, requestedAmount);
         const totalRepayment = roundMoney(requestedAmount * (1 + configuredInterestRate / 100));
         const installmentAmount = roundMoney(totalRepayment / plan.count);
         await connection.query(`
@@ -278,7 +288,7 @@ export async function createLoanApplication(args: CreateLoanArgs): Promise<{ suc
             installmentAmount, totalRepayment, new Date(), plan.frequency, plan.count, installmentAmount]);
         await connection.query('COMMIT');
 
-        const msg = `CashPay: votre demande de prêt de ${requestedAmount.toFixed(2)} ${normalizedCurrency} a été enregistrée. Garantie vérifiée: ${guarantee.toFixed(2)} ${normalizedCurrency}.`;
+        const msg = `CashPay: votre demande de prêt de ${requestedAmount.toFixed(2)} ${normalizedCurrency} a été enregistrée. Aucune caution n'est exigée.`;
         void notifyLoanUser(user, 'Demande LoanMe enregistrée', msg, { type:'loan_application', amount:requestedAmount, currency:normalizedCurrency });
         return { success: true };
     } catch (error) {
@@ -960,7 +970,7 @@ export async function getLoanQuote(userId:number,currency:string,amount:number,d
  await authorizeLoanMutation(userId,context);
  const offer=await getLoanOffer(userId,currency);if(!offer.eligible||!offer.durations.includes(duration))throw new Error(offer.reason||'Durée non autorisée.');
  const rate=offer.interestRates?.[duration];if(rate===undefined)throw new Error('Taux non configuré.');
- const plan={...loanPlan(amount,duration,rate)};plan.guaranteeAmount=roundMoney(plan.principal*await loanGuaranteeRate(db,duration));if(plan.guaranteeAmount>offer.balance)throw new Error('Solde de garantie insuffisant.');
+ const plan={...loanPlan(amount,duration,rate)};plan.guaranteeAmount=0;await assertLoanAllowed(userId,currency,plan.principal);
  const owner=(await db.query('SELECT country FROM users WHERE id=$1',[userId])).rows[0];
  const penaltyExample=Number(await calculateTransactionFee(plan.installmentAmount, offer.currency, 'PENALTY', owner?.country, undefined, owner?.id));
  return {...plan,currency:offer.currency,durationMonths:duration,autoRepaymentGraceDays:AUTO_REPAYMENT_GRACE_DAYS,penaltyGraceDays:7,penaltyIntervalDays:Math.max(1,Math.floor(Number(process.env.LOAN_PENALTY_INTERVAL_DAYS||7))||7),penaltyExample};

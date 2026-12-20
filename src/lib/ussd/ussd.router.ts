@@ -923,7 +923,7 @@ async function loanMe(u:any,s:Session,i:string,d:any,l:Lang,c:any){
     const offer=await getLoanOffer(u.id,d.currency);
     if(!offer.eligible)return `CON ${l==='fr'?`LoanMe\n${offer.reason||'Demande indisponible.'}\n0. Retour`:`LoanMe\n${offer.reason||'Loan request unavailable.'}\n0. Back`}`;
     await save(s,{...d,state:'LOAN_REQUEST_AMOUNT',loanOffer:offer},'LOAN_REQUEST_AMOUNT');
-    return `CON ${l==='fr'?`Demander un prêt\nDevise : ${d.currency}\nGarantie minimale : 20%\nSolde disponible : ${offer.balance.toFixed(2)} ${d.currency}\n${T[l].amount}`:`Request loan\nCurrency: ${d.currency}\nMinimum guarantee: 20%\nAvailable balance: ${offer.balance.toFixed(2)} ${d.currency}\n${T[l].amount}`}`;
+    return `CON ${l==='fr'?`Demander un prêt\nDevise : ${d.currency}\nSans caution. Eligibilite : ${offer.eligibility?.percent ?? 0}%\nPlafond : ${offer.unlimited?'illimite':offer.maxAmount!=null?offer.maxAmount.toFixed(2)+' '+d.currency:'-'}\n${T[l].amount}`:`Request loan\nCurrency: ${d.currency}\nNo guarantee. Eligibility: ${offer.eligibility?.percent ?? 0}%\nLimit: ${offer.unlimited?'none':offer.maxAmount!=null?offer.maxAmount.toFixed(2)+' '+d.currency:'-'}\n${T[l].amount}`}`;
   }
   if(i==='2'){
     const history=await getLoanHistory(u.id);
@@ -956,8 +956,7 @@ async function loanRequestAmount(u:any,s:Session,i:string,d:any,l:Lang){
   const amount=Number(i), offer=d.loanOffer;
   if(!offer||!offer.eligible)return `CON ${l==='fr'?'Offre LoanMe indisponible.\n0. Retour':'LoanMe offer unavailable.\n0. Back'}`;
   if(!Number.isFinite(amount)||amount<=0)return `CON ${T[l].invalidAmount}`;
-  const guarantee=amount*Number(offer.guaranteeRate||0.20);
-  if(Number(offer.balance||0)+0.005<guarantee)return `CON ${l==='fr'?`Solde de garantie insuffisant.\nIl faut ${guarantee.toFixed(2)} ${d.currency} (20%).\nSolde: ${Number(offer.balance).toFixed(2)} ${d.currency}\n0. Retour`:`Insufficient guarantee balance.\nYou need ${guarantee.toFixed(2)} ${d.currency} (20%).\nBalance: ${Number(offer.balance).toFixed(2)} ${d.currency}\n0. Back`}`;
+  if(!offer.unlimited&&offer.maxAmount!=null&&amount>offer.maxAmount+0.005)return `CON ${l==='fr'?`Montant superieur a votre plafond (${offer.maxAmount.toFixed(2)} ${d.currency}).\n0. Retour`:`Amount above your limit (${offer.maxAmount.toFixed(2)} ${d.currency}).\n0. Back`}`;
   await save(s,{...d,state:'LOAN_REQUEST_DURATION',loanAmount:amount},'LOAN_REQUEST_DURATION');
   return `CON ${l==='fr'?`Durée pour ${amount.toFixed(2)} ${d.currency}\n${offer.durations.map((x:number,n:number)=>`${n+1}. ${x} mois`).join('\n')}\n0. Retour`:`Duration for ${amount.toFixed(2)} ${d.currency}\n${offer.durations.map((x:number,n:number)=>`${n+1}. ${x} month${x>1?'s':''}`).join('\n')}\n0. Back`}`;
 }

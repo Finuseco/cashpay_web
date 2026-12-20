@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { createLoanApplication } from '@/lib/actions/loan.actions';
 
-const ALLOWED_LOAN_CURRENCIES = ['CDF', 'USD', 'EUR'] as const;
+import { allowedCurrenciesForCountry } from '@/lib/currency-policy';
 const ALLOWED_FREQUENCIES = ['weekly', 'monthly', 'quarterly'] as const;
 
 export async function POST(request: NextRequest) {
   try {
     const user = await getAuthenticatedUser();
+    const ALLOWED_LOAN_CURRENCIES = allowedCurrenciesForCountry(user?.country);
 
     if (!user) {
       return NextResponse.json(
@@ -40,12 +41,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!ALLOWED_LOAN_CURRENCIES.includes(currency as typeof ALLOWED_LOAN_CURRENCIES[number])) {
+    if (!ALLOWED_LOAN_CURRENCIES.includes(currency)) {
       return NextResponse.json(
         {
           success: false,
           error: 'Devise non autorisée pour LoanMe.',
-          allowedCurrencies: [...ALLOWED_LOAN_CURRENCIES],
+          allowedCurrencies: ALLOWED_LOAN_CURRENCIES,
         },
         { status: 400 }
       );

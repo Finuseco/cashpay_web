@@ -1,5 +1,6 @@
 'use server';
 
+import { isCurrencyAllowedForCountry } from '@/lib/currency-policy';
 import { db } from '@/lib/db';
 import { isAgentRole } from '@/lib/roles';
 import { countryIdentity } from '@/lib/super-agent-access';
@@ -48,16 +49,13 @@ async function guaranteeRates(): Promise<Record<number, number>> {
 }
 
 /**
- * Éligibilité d'un client à un crédit demandé par un agent : les cautions (garantie en
- * pourcentage du montant, par durée) viennent de loan_interest_rates ; la garantie est
- * prélevée sur le solde du client dans la devise du crédit.
+ * Éligibilité d'un client à un crédit demandé par un agent : plus de caution : l'éligibilité repose sur les transactions du client (5 dépôts, 5 retraits, 5 transferts).
  */
 export async function getAgentCreditEligibility(identifier: string, currency: string) {
   try {
     const agent = await requireActiveAgent();
     const client = await findClientForAgent(agent, identifier);
     const offer = await getLoanOffer(Number(client.id), currency);
-    const rates = await guaranteeRates();
     return {
       success: true as const,
       client: { id: Number(client.id), full_name: client.full_name, id_wallet: client.id_wallet, phone: client.phone, country: client.country },
@@ -67,7 +65,10 @@ export async function getAgentCreditEligibility(identifier: string, currency: st
       balance: offer.balance,
       durations: offer.durations,
       interestRates: offer.interestRates || {},
-      guaranteeRates: rates,
+      guaranteeRates: {} as Record<number, number>,
+      eligibility: offer.eligibility,
+      maxAmount: offer.maxAmount ?? null,
+      unlimited: Boolean(offer.unlimited),
     };
   } catch (e: any) {
     return { success: false as const, error: e.message || 'Vérification impossible.' };
@@ -88,19 +89,13 @@ export async function submitAgentCreditRequest(args: {
     const currency = String(args.currency || '').toUpperCase();
     const amount = Number(args.amount);
     const durationMonths = Number(args.durationMonths);
-    if (!['CDF', 'USD', 'EUR'].includes(currency)) return { success: false, error: 'Devise non autorisée pour LoanMe.' };
+    if (!isCurrencyAllowedForCountry(currency, client.country)) return { success: false, error: 'Devise non autorisée pour LoanMe.' };
     if (!Number.isFinite(amount) || amount <= 0) return { success: false, error: 'Montant invalide.' };
     if (!Number.isInteger(durationMonths) || durationMonths <= 0) return { success: false, error: 'Durée invalide.' };
 
-    // Caution exigée en base : contrôle explicite avant d'appeler le moteur de prêt.
-    const rate = (await guaranteeRates())[durationMonths];
-    if (rate === undefined) return { success: false, error: 'Aucune caution configurée pour cette durée.' };
-    const required = Math.round(amount * rate * 100) / 100;
+    // Plus de caution : éligibilité par transactions + plafond (équivalent 50 USD par palier, taux en base).
     const offer = await getLoanOffer(Number(client.id), currency);
     if (!offer.eligible) return { success: false, error: offer.reason || 'Client non éligible.' };
-    if (offer.balance + 0.005 < required) {
-      return { success: false, error: `Caution insuffisante : le client doit disposer d’au moins ${required.toFixed(2)} ${currency} (${(rate * 100).toFixed(0)} %). Solde actuel : ${offer.balance.toFixed(2)} ${currency}.` };
-    }
 
     const result = await createLoanApplication({
       context: LOAN_INTERNAL_CONTEXT,

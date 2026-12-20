@@ -19,6 +19,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { Separator } from "../ui/separator";
+import { EligibilityBar } from "./eligibility-bar";
 
 const currencySymbols: Record<string, string> = { USD: '$', EUR: '€', CDF: 'FC' };
 const supportedDurations = [1, 3, 6, 12, 24];
@@ -59,10 +60,8 @@ export function LoanForm({ user, currencies, interestRate = 21, interestRates = 
   
   const selectedCurrencyData = currencies.find(c => c.code === watchedCurrency);
   const balance = selectedCurrencyData ? parseFloat(selectedCurrencyData.balance.replace(/,/g, '')) : 0;
-  const requiredCollateral = (Number(watchedAmount) || 0) * 0.20;
-  const collateralError = balance < requiredCollateral
-    ? `Garantie insuffisante (20%). Solde requis : ${config.symbol}${requiredCollateral.toFixed(2)}`
-    : null;
+  // Plus de caution : l'éligibilité dépend des transactions (barre ci-dessous) ; le serveur applique le plafond.
+  const collateralError: string | null = null;
 
   const calculation = useMemo(() => {
     const duration = Number(watchedDuration) || 1;
@@ -107,11 +106,12 @@ export function LoanForm({ user, currencies, interestRate = 21, interestRates = 
       <CardContent className="pt-8">
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
+            <EligibilityBar />
             <div className="space-y-4">
               <Label className="text-[10px] font-black uppercase tracking-widest text-zinc-200">Devise du prêt</Label>
               <FormField control={form.control} name="currency" render={({ field }) => (
                 <RadioGroup onValueChange={field.onChange} value={field.value} className="grid grid-cols-2 gap-3">
-                  {['USD', 'EUR', 'CDF'].map(cur => (
+                  {(currencies.length ? currencies.map(c => c.code) : ['USD', 'EUR']).map(cur => (
                     <div key={cur}>
                       <RadioGroupItem value={cur} id={`lc-${cur}`} className="sr-only" />
                       <Label htmlFor={`lc-${cur}`} className={cn("flex items-center justify-center p-3 border-2 rounded-xl cursor-pointer transition-all h-12 font-black", field.value === cur ? "border-[#FF6600] bg-[#FF6600]/10 text-[#FF6600] shadow-sm" : "border-white/15 text-zinc-300 hover:bg-[#FF6600]/10")}>
@@ -130,7 +130,7 @@ export function LoanForm({ user, currencies, interestRate = 21, interestRates = 
                      <Input type="number" {...field} className="h-16 text-4xl font-black text-center border-white/20 focus:border-[#FF6600] focus:ring-[#FF6600]/20 bg-[#071a4a]" placeholder="0.00" />
                   </FormControl>
                   <div className="flex justify-between px-1">
-                      <span className="text-[10px] font-bold text-zinc-300">GARANTIE : 20%</span>
+                      <span className="text-[10px] font-bold text-zinc-300">SANS CAUTION</span>
                       <span className="text-[10px] font-bold text-zinc-300">INTÉRÊT : {Number(calculation.rate).toFixed(2)}%</span>
                   </div>
                   <FormMessage />

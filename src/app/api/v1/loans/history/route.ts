@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { getLoanHistory } from '@/lib/actions/loan.actions';
 
-const ALLOWED_LOAN_CURRENCIES = ['CDF', 'USD', 'EUR'] as const;
+import { allowedCurrenciesForCountry } from '@/lib/currency-policy';
 
 export async function GET(request: NextRequest) {
   try {
     const user = await getAuthenticatedUser();
+    const ALLOWED_LOAN_CURRENCIES = allowedCurrenciesForCountry(user?.country);
 
     if (!user) {
       return NextResponse.json(
@@ -21,9 +22,7 @@ export async function GET(request: NextRequest) {
 
     if (
       requestedCurrency !== 'ALL' &&
-      !ALLOWED_LOAN_CURRENCIES.includes(
-        requestedCurrency as typeof ALLOWED_LOAN_CURRENCIES[number]
-      )
+      !ALLOWED_LOAN_CURRENCIES.includes(requestedCurrency)
     ) {
       return NextResponse.json(
         {
