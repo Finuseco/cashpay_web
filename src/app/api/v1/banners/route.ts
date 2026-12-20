@@ -23,7 +23,12 @@ export async function GET(request: Request) {
        ORDER BY priority DESC,id DESC LIMIT 30`,
       [platform],
     );
-    const banners = rows.filter((b) => b.placement !== "update" || (b.version_code ?? 0) > installed);
+    // Annonce liée à une version : masquée dès que la version installée est égale ou plus récente.
+    const banners = rows.filter((b) => {
+      const vc = Number(b.version_code) || 0;
+      if (b.placement === "update") return vc > installed;
+      return !(vc > 0 && installed > 0 && installed >= vc);
+    });
     // Actualités publiées sur l'application main (flux lu par l'app pour les notifications en arrière-plan)
     let news: any[] = [];
     try {
