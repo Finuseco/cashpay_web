@@ -56,6 +56,27 @@ export async function GET(request: NextRequest) {
             if (wallet.length > 40) {
                 return NextResponse.json({ success: true, found: false, profile: null });
             }
+            // Compte groupe (GR + 8 chiffres) : profil minimal pour permettre transferts et dépôts.
+            if (/^GR\d{8}$/.test(wallet)) {
+                const g = await db.query(
+                    `SELECT name, photo_url, currency, group_wallet_id FROM groups WHERE UPPER(group_wallet_id) = $1 LIMIT 1`,
+                    [wallet]
+                );
+                if (!g.rows.length) return NextResponse.json({ success: true, found: false, profile: null });
+                const row = g.rows[0];
+                return NextResponse.json({
+                    success: true,
+                    found: true,
+                    profile: {
+                        walletId: row.group_wallet_id,
+                        fullName: row.name,
+                        role: 'group',
+                        profilePhoto: row.photo_url ?? null,
+                        profilePhotoUrl: getPublicUrl(row.photo_url),
+                        profession: `Compte groupe (${row.currency})`
+                    }
+                });
+            }
             const { rows } = await db.query(
                 `SELECT ${COLS} FROM users WHERE UPPER(REPLACE(id_wallet,' ','')) = $1 LIMIT 1`,
                 [wallet]
