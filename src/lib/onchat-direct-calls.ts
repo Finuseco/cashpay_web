@@ -2,6 +2,27 @@ import { db } from '@/lib/db';
 import { randomUUID, randomBytes } from 'crypto';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import type { PoolClient } from 'pg';
+import { createNotification } from '@/lib/actions/notification.actions';
+
+async function userName(id:number){try{const {rows}=await db.query('SELECT full_name FROM users WHERE id=$1',[id]);return rows[0]?.full_name||'Un contact';}catch{return 'Un contact';}}
+function fmtDuration(sec:number){const s=Math.max(0,Math.round(sec));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;}
+/** Notifications d'appel : jamais bloquantes pour l'appel lui-même. */
+async function notifyCallOutcome(kind:'missed'|'rejected'|'completed',call:any,actorId:number,seconds=0){
+ try{
+  const callerId=Number(call.caller_id),receiverId=Number(call.receiver_id);
+  const video=call.is_video===true;
+  if(kind==='missed'){
+   await createNotification(receiverId,video?'Appel vidéo manqué':'Appel manqué',`${await userName(callerId)} a essayé de vous joindre.`,video?'missed_video_call':'missed_audio_call',{contactId:callerId});
+   await createNotification(callerId,'Appel sans réponse',`${await userName(receiverId)} n’a pas répondu.`,'general');
+  }else if(kind==='rejected'){
+   await createNotification(callerId,'Appel refusé',`${await userName(receiverId)} a décliné votre appel.`,'general');
+  }else{
+   const d=fmtDuration(seconds);
+   await createNotification(callerId,'Appel terminé',`Appel avec ${await userName(receiverId)} · durée ${d}`,'general');
+   await createNotification(receiverId,'Appel terminé',`Appel avec ${await userName(callerId)} · durée ${d}`,'general');
+  }
+ }catch(e){console.error('[calls] notification',e);}
+}
 
 async function session() { const user=await getAuthenticatedUser();if(!user||String(user.status).toLowerCase()!=='active')throw Object.assign(new Error('Compte actif et authentification requis.'),{code:'AUTH_REQUIRED'});return user; }
 async function emit(c:PoolClient,callId:string,event:string,targetId?:number,actorId?:number) {
@@ -66,7 +87,9 @@ export async function respondDirectCall(id:string,status:string) {
   if(!accepted&&!invited.rows.length)await c.query("UPDATE meetings SET status='ended',ended_at=COALESCE(ended_at,NOW()) WHERE meeting_provider_id=$1",[call.meeting_code]);
   await emit(c,id,accepted?'call.accepted':'call.rejected',call.caller_id,user.id);
   await emit(c,id,accepted?'call.accepted':'call.rejected',user.id,user.id);
-  await c.query('COMMIT');return {success:true,call:{...call,joinUrl:`${process.env.NEXT_PUBLIC_APP_URL || 'https://app.cashpay-all.com'}/feedback/call/${id}`}};
+  await c.query('COMMIT');
+  if(!accepted&&!invited.rows.length)void notifyCallOutcome('rejected',call,user.id);
+  return {success:true,call:{...call,joinUrl:`${process.env.NEXT_PUBLIC_APP_URL || 'https://app.cashpay-all.com'}/feedback/call/${id}`}};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 export async function inviteToDirectCall(id:string,input:{walletId?:string;allowLinkJoin?:boolean}) {
@@ -115,6 +138,12 @@ export async function finishDirectCall(id:string) {
    await c.query("SELECT pg_notify('onchat_meetings',$1)",[JSON.stringify({meetCode:call.meeting_code})]);
   }
   await c.query('UPDATE meeting_participants SET left_at=NOW() WHERE meeting_id=(SELECT id FROM meetings WHERE meeting_provider_id=$1) AND user_id=$2',[call.meeting_code,user.id]);
-  await c.query('COMMIT');return {success:true};
+  await c.query('COMMIT');
+  if(endsAll){
+   const wasAnswered=Boolean(call.accepted_at);
+   const seconds=wasAnswered?(Date.now()-new Date(call.accepted_at).getTime())/1000:0;
+   void notifyCallOutcome(wasAnswered?'completed':(call.status==='REJECTED'?'rejected':'missed'),call,user.id,seconds);
+  }
+  return {success:true};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
