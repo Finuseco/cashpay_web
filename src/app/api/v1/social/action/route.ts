@@ -1,3 +1,4 @@
+import { notifyNewFollower } from '@/lib/follower-notify';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -19,6 +20,7 @@ export async function POST(request: NextRequest) {
         const { rows } = await connection.query('SELECT (SELECT COUNT(*) FROM user_followers WHERE followed_user_id = $1) AS followers, (SELECT COUNT(*) FROM user_followers WHERE follower_user_id = $1) AS following', [target]);
         await connection.query("SELECT pg_notify('onchat_social',$1)",[JSON.stringify({event:'social.follow.changed',userId:user.id,publisherId:target})]);
         await connection.query('COMMIT');
+        if (action === 'follow') void notifyNewFollower(target, Number(user.id));
         return NextResponse.json({ success: true, relation: { following: action === 'follow' }, stats: { followers: Number(rows[0].followers), following: Number(rows[0].following) } });
     } catch (error) {
         await connection.query('ROLLBACK');

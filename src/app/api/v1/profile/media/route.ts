@@ -1,3 +1,4 @@
+import { notifyFollowersOfPublication } from '@/lib/follower-notify';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -515,6 +516,7 @@ export async function POST(
             }
 
             await db.query('COMMIT');
+            if (mediaType !== 'profile' && mediaType !== 'cover' && String(visibility) === 'public') void notifyFollowersOfPublication(Number(user.id), String(mediaType));
 
             return NextResponse.json(
                 {

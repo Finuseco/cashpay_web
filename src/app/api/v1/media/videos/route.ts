@@ -1,3 +1,4 @@
+import { notifyFollowersOfPublication } from '@/lib/follower-notify';
 import {generateVideoThumbnail} from '@/lib/video-thumbnail';
 import { insertPublishedVideo } from '@/lib/video-sounds';
 import { verifiedVideoDuration, VideoPolicyError } from '@/lib/video-policy';
@@ -303,6 +304,7 @@ export async function POST(request: NextRequest) {
 
     const media = result.rows[0];
     unpublishedFile = null;
+    void notifyFollowersOfPublication(Number(user.id), 'video');
 
     return NextResponse.json(
       {
