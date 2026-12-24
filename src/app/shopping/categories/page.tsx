@@ -8,18 +8,10 @@ import { getPublicProducts } from '@/lib/actions/shopping.actions';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { JOJO_TAXONOMY, jojoCategoryIds } from '@/lib/jojo-categories';
 
 // Consistent category list including "Livre"
-const mainCategories: ProductCategory[] = [
-    { id: 'cat-hab', name: 'Habillement', domain: 'Habillement' },
-    { id: 'cat-elec', name: 'Électronique', domain: 'Électronique' },
-    { id: 'cat-alim', name: 'Alimentaire', domain: 'Alimentation' },
-    { id: 'cat-cosm', name: 'Cosmétiques', domain: 'Beauté' },
-    { id: 'cat-quin', name: 'Quincaillerie', domain: 'Quincaillerie' },
-    { id: 'cat-livre', name: 'Livre', domain: 'Livre' },
-    { id: 'cat-auto', name: 'Auto Mobil', domain: 'Auto Mobil' },
-    { id: 'cat-autre', name: 'Autre', domain: 'Autre' },
-];
+const mainCategories: ProductCategory[] = JOJO_TAXONOMY.map((c) => ({ id: c.id, name: c.name, domain: c.domain as any }));
 
 function CategoriesLoadingSkeleton() {
     return (
@@ -59,7 +51,8 @@ export default function CategoriesPage() {
 
     const filteredProducts = useMemo(() => {
         // Corrected filtering logic to match categoryId directly.
-        return products.filter(p => p.categoryId === activeCategory);
+        const ids = new Set(jojoCategoryIds(activeCategory));
+        return products.filter(p => !!p.categoryId && ids.has(p.categoryId));
     }, [products, activeCategory]);
 
     if (isLoading) {

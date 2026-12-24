@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPublicProducts } from '@/lib/actions/shopping.actions';
-import { JOJO_CATEGORIES, requireJojoUser, slimProduct, jojoFail } from '@/lib/jojo-mobile';
+import { requireJojoUser, slimProduct, jojoFail } from '@/lib/jojo-mobile';
+import { JOJO_TAXONOMY, jojoCategoryIds } from '@/lib/jojo-categories';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
     const counts: Record<string, number> = {};
     for (const p of list) if (p.categoryId) counts[p.categoryId] = (counts[p.categoryId] || 0) + 1;
 
-    if (category) list = list.filter((p) => p.categoryId === category);
+    if (category) { const ids = new Set(jojoCategoryIds(category)); list = list.filter((p) => !!p.categoryId && ids.has(p.categoryId)); }
     if (q) list = list.filter((p) => `${p.name} ${p.boutiqueName || ''}`.toLowerCase().includes(q));
 
     if (sort === 'popular') list.sort((a: any, b: any) => (b.orderCount || 0) - (a.orderCount || 0) || (b.viewCount || 0) - (a.viewCount || 0));
@@ -36,7 +37,11 @@ export async function GET(req: NextRequest) {
       total,
       page,
       hasMore: page * limit < total,
-      categories: JOJO_CATEGORIES.map((c) => ({ ...c, count: counts[c.id] || 0 })),
+      categories: JOJO_TAXONOMY.map((c) => ({
+        id: c.id, name: c.name, image: c.image || null,
+        count: [c.id, ...c.subs.map((x) => x.id)].reduce((n, id) => n + (counts[id] || 0), 0),
+        subs: c.subs.map((x) => ({ id: x.id, name: x.name, image: x.image || null, count: counts[x.id] || 0 })),
+      })),
       products: items,
     });
   } catch (e: any) {

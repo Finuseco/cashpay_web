@@ -1,16 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
+import { JOJO_TAXONOMY } from '@/lib/jojo-categories';
 
-export const JOJO_CATEGORIES = [
-  { id: 'cat-hab', name: 'Habillement' },
-  { id: 'cat-elec', name: 'Électronique' },
-  { id: 'cat-alim', name: 'Alimentaire' },
-  { id: 'cat-cosm', name: 'Cosmétiques' },
-  { id: 'cat-quin', name: 'Quincaillerie' },
-  { id: 'cat-livre', name: 'Livre' },
-  { id: 'cat-auto', name: 'Auto Mobil' },
-  { id: 'cat-autre', name: 'Autre' },
-];
+export const JOJO_CATEGORIES = JOJO_TAXONOMY.map((c) => ({ id: c.id, name: c.name }));
 
 export async function requireJojoUser() {
   const user = await getAuthenticatedUser();

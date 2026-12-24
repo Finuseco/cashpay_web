@@ -409,7 +409,7 @@ export interface Seller {
 export interface ProductCategory {
   id: string;
   name: string;
-  domain?: 'Habillement' | 'Alimentation' | 'Supermarché' | 'Quincaillerie' | 'Électronique' | 'Livre' | 'Autre' | 'Beauté' | 'Auto Mobil';
+  domain?: 'Habillement' | 'Alimentation' | 'Supermarché' | 'Quincaillerie' | 'Électronique' | 'Livre' | 'Autre' | 'Beauté' | 'Auto Mobil' | 'Pharmacie';
 }
 
 export interface ProductVariation {
