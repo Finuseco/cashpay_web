@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
     const page = Math.max(1, parseInt(sp.get('page') || '1', 10) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(sp.get('limit') || '20', 10) || 20));
 
-    let list = await getPublicProducts();
+    let list = await getPublicProducts({ includeInactiveSellers: true });
     const counts: Record<string, number> = {};
     for (const p of list) if (p.categoryId) counts[p.categoryId] = (counts[p.categoryId] || 0) + 1;
 

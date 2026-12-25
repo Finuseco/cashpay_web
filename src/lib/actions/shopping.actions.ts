@@ -27,8 +27,9 @@ const safeParse = (val: any, fallback: any) => {
 /**
  * Récupère les produits publics.
  */
-export async function getPublicProducts(): Promise<Product[]> {
+export async function getPublicProducts(opts: { includeInactiveSellers?: boolean } = {}): Promise<Product[]> {
     try {
+        const subCond = opts.includeInactiveSellers ? '' : "AND (subs.status = 'active' OR u.role = 'Admin')";
         const { rows } = await db.query(`
             SELECT 
                 p.*,
@@ -47,7 +48,7 @@ export async function getPublicProducts(): Promise<Product[]> {
             WHERE p.is_public = true 
               AND p.stock > 0 
               AND u.status = 'Active'
-              AND (subs.status = 'active' OR u.role = 'Admin')
+              ${subCond}
             ORDER BY p.created_at DESC
         `);
         return rows.map(row => {

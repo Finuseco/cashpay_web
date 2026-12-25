@@ -34,5 +34,6 @@ export function slimProduct(p: any) {
     reviews: Number(p.reviewCount || 0),
     sold: Number(p.orderCount || 0),
     hasPromo: promo.length > 0,
+    sellerInactive: p.sellerSubscriptionStatus === 'inactive',
   };
 }
