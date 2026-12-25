@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { ensureVideoSocialTables } from "@/lib/onchat-video-schema";
 import { getAuthenticatedUser } from "@/lib/actions/user.actions";
 
 async function getVideo(id: number, userId: number | null = null) {
@@ -23,6 +24,7 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  await ensureVideoSocialTables().catch(() => {});
   try {
     const user = await getAuthenticatedUser();
 
@@ -104,6 +106,7 @@ export async function DELETE(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  await ensureVideoSocialTables().catch(() => {});
   try {
     const user = await getAuthenticatedUser();
 

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
 import { db } from "@/lib/db";
+import { ensureVideoSocialTables } from "@/lib/onchat-video-schema";
 import { getAuthenticatedUser } from "@/lib/actions/user.actions";
 
 const BASE_URL = "https://app.cashpay-all.com";
@@ -72,6 +73,7 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  await ensureVideoSocialTables().catch(() => {});
   try {
     const user = await getAuthenticatedUser();
     const userId = user?.id ? Number(user.id) : null;

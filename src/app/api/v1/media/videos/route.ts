@@ -7,6 +7,7 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { db } from "@/lib/db";
+import { ensureVideoSocialTables } from "@/lib/onchat-video-schema";
 import { getAuthenticatedUser } from "@/lib/actions/user.actions";
 
 const BASE_URL = "https://app.cashpay-all.com";
@@ -112,6 +113,7 @@ async function resolvePublisher(
 }
 
 export async function POST(request: NextRequest) {
+  await ensureVideoSocialTables();
   let unpublishedFile: string | null = null;
   try {
     const user = await getAuthenticatedUser();
@@ -347,6 +349,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  await ensureVideoSocialTables();
   try {
     const user = await getAuthenticatedUser();
     const userId = user?.id ? Number(user.id) : null;

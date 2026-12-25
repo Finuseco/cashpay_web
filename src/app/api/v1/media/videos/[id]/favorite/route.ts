@@ -1,11 +1,13 @@
 import {NextResponse} from 'next/server';
 import {db} from '@/lib/db';
+import {ensureVideoSocialTables} from '@/lib/onchat-video-schema';
 import {getAuthenticatedUser} from '@/lib/actions/user.actions';
 export const dynamic='force-dynamic';
 async function favorite(id:string,enabled:boolean){
  const user=await getAuthenticatedUser();if(!user)return NextResponse.json({success:false,error:'Authentification requise.'},{status:401});
  const mediaId=Number(id);if(!Number.isSafeInteger(mediaId)||mediaId<=0)return NextResponse.json({success:false,error:'Vidéo invalide.'},{status:400});
  try{
+  await ensureVideoSocialTables();
   if(enabled){
    const result=await db.query(`INSERT INTO onchat_video_favorites(user_id,media_id) SELECT $1,id FROM media WHERE id=$2 AND media_type='video' AND (visibility='public' OR (owner_type='user' AND owner_id=$1)) AND (expires_at IS NULL OR expires_at>NOW()) ON CONFLICT(user_id,media_id) DO UPDATE SET media_id=EXCLUDED.media_id RETURNING media_id`,[user.id,mediaId]);
    if(!result.rows.length)return NextResponse.json({success:false,error:'Vidéo indisponible.'},{status:404});

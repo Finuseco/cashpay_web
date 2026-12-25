@@ -1,6 +1,7 @@
 import { isAgentRole } from '@/lib/roles';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { ensureVideoSocialTables } from "@/lib/onchat-video-schema";
 import { contactPhone, contactCandidates } from '@/lib/contact-phone';
 import { getUserAstroProfile } from '@/lib/actions/astro.actions';
 import { getAgentBoutiques } from '@/lib/actions/agent.actions';
@@ -29,6 +30,7 @@ const getOptionalAuthenticatedUser = async () => {
 };
 
 export async function GET(request: NextRequest) {
+  await ensureVideoSocialTables();
     try {
         const phone = request.nextUrl.searchParams.get('phone');
 
