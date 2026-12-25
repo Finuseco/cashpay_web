@@ -3,6 +3,7 @@ import { randomUUID, randomBytes } from 'crypto';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import type { PoolClient } from 'pg';
 import { createNotification } from '@/lib/actions/notification.actions';
+import { attachCallBilling, settleCallBilling } from '@/lib/onchat-call-billing';
 
 async function userName(id:number){try{const {rows}=await db.query('SELECT full_name FROM users WHERE id=$1',[id]);return rows[0]?.full_name||'Un contact';}catch{return 'Un contact';}}
 function fmtDuration(sec:number){const s=Math.max(0,Math.round(sec));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;}
@@ -38,7 +39,7 @@ export async function directCallAccess(c:PoolClient,meetingCode:string,userId:nu
  if(active.rows.length>=10&&!active.rows.some(row=>Number(row.user_id)===Number(userId)))throw new Error('Cet appel a atteint sa limite de dix participants.');
  return true;
 }
-export async function startDirectCall(receiverWalletId:string,isVideo:boolean) {
+export async function startDirectCall(receiverWalletId:string,isVideo:boolean,currency?:string) {
  const user=await session();const c=await db.getConnection();
  try {
   await c.query('BEGIN');
@@ -50,8 +51,9 @@ export async function startDirectCall(receiverWalletId:string,isVideo:boolean) {
    VALUES($1,$2,$3,$4,$5,'active',0,'USD')`,[user.id,'Appel OnChat',code,url,isVideo?'video':'audio']);
   const result=await c.query(`INSERT INTO call_logs(id,caller_id,receiver_id,is_video,status,duration_seconds,started_at,meeting_code)
    VALUES($1,$2,$3,$4,'MISSED',0,NOW(),$5) RETURNING *`,[id,user.id,receiver.id,isVideo,code]);
+  const billing=await attachCallBilling(c,id,Number(user.id),Number(receiver.id),currency);
   await emit(c,id,'call.offer',receiver.id,user.id);
-  await c.query('COMMIT');return {success:true,call:{...result.rows[0],joinUrl:url}};
+  await c.query('COMMIT');return {success:true,call:{...result.rows[0],joinUrl:url},billing};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 export async function getDirectCall(id:string) {
@@ -145,11 +147,13 @@ export async function finishDirectCall(id:string) {
   }
   await c.query('UPDATE meeting_participants SET left_at=NOW() WHERE meeting_id=(SELECT id FROM meetings WHERE meeting_provider_id=$1) AND user_id=$2',[call.meeting_code,user.id]);
   await c.query('COMMIT');
+  let billing:any=null;
+  if(endsAll&&!call.is_conference) billing=await settleCallBilling(id).catch(()=>null);
   if(endsAll){
    const wasAnswered=Boolean(call.accepted_at);
    const seconds=wasAnswered?(Date.now()-new Date(call.accepted_at).getTime())/1000:0;
    void notifyCallOutcome(wasAnswered?'completed':(call.status==='REJECTED'?'rejected':'missed'),call,user.id,seconds);
   }
-  return {success:true};
+  return {success:true,billing};
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
