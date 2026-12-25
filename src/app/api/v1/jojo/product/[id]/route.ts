@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getProductById, recordProductView, getStoreFollowerInfo, getUserWishlist } from '@/lib/actions/shopping.actions';
-import { requireJojoUser, jojoFail } from '@/lib/jojo-mobile';
+import { requireJojoUser, jojoFail, blockedSellerIds } from '@/lib/jojo-mobile';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,9 +19,11 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       getUserWishlist(Number(user.id)),
     ]);
 
+    const sellerInactive = sellerId ? (await blockedSellerIds([sellerId])).size > 0 : false;
     return NextResponse.json({
       success: true,
       product: {
+        sellerInactive,
         id: String(p.id),
         name: p.name,
         description: p.description || '',

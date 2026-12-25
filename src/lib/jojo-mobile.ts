@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
+import { db } from '@/lib/db';
 import { JOJO_TAXONOMY } from '@/lib/jojo-categories';
 
 export const JOJO_CATEGORIES = JOJO_TAXONOMY.map((c) => ({ id: c.id, name: c.name }));
@@ -34,6 +35,27 @@ export function slimProduct(p: any) {
     reviews: Number(p.reviewCount || 0),
     sold: Number(p.orderCount || 0),
     hasPromo: promo.length > 0,
-    sellerInactive: p.sellerSubscriptionStatus === 'inactive',
+    sellerInactive: p.sellerSubscriptionStatus === 'inactive' && !['Admin','SuperAgent','GlobalAgent'].includes(p.sellerRole),
   };
 }
+
+/**
+ * Vendeurs dont l'abonnement est expiré : leurs produits restent visibles, mais l'achat est bloqué.
+ * Seuls les rôles soumis à l'abonnement (Client, Agent, SubSuperAgent) sont concernés ;
+ * Admin, SuperAgent et GlobalAgent ne sont jamais bloqués.
+ */
+export async function blockedSellerIds(sellerIds: Array<string | number>): Promise<Set<string>> {
+  const ids = Array.from(new Set(sellerIds.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0)));
+  if (!ids.length) return new Set();
+  const { rows } = await db.query(
+    `SELECT u.id FROM users u
+     LEFT JOIN agent_subscriptions s ON s.user_id = u.id
+     WHERE u.id = ANY($1::int[])
+       AND u.role IN ('Client','Agent','SubSuperAgent')
+       AND NOT (COALESCE(s.status,'') = 'active' AND s.current_period_end > NOW())`,
+    [ids]
+  );
+  return new Set(rows.map((r: any) => String(r.id)));
+}
+
+export const SELLER_BLOCKED_MSG = "Ce vendeur n'accepte pas de commandes pour le moment.";

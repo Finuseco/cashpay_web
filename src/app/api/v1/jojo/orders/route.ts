@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { createOrder, getUserCart } from '@/lib/actions/shopping.actions';
-import { requireJojoUser, jojoFail } from '@/lib/jojo-mobile';
+import { requireJojoUser, jojoFail, blockedSellerIds, SELLER_BLOCKED_MSG } from '@/lib/jojo-mobile';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,6 +83,8 @@ export async function POST(req: NextRequest) {
     if (!/^\d{4,6}$/.test(pin)) return jojoFail('PIN invalide.');
     const cart = await getUserCart(Number(user.id));
     if (!cart.length) return jojoFail('Votre panier est vide.');
+    const blocked = await blockedSellerIds(cart.map((c: any) => c.seller?.id).filter(Boolean));
+    if (blocked.size) return jojoFail(SELLER_BLOCKED_MSG + ' Retirez ses articles du panier pour continuer.');
     const res = await createOrder({
       user,
       items: cart,

@@ -39,6 +39,7 @@ export async function getPublicProducts(opts: { includeInactiveSellers?: boolean
                 u.id_wallet as "sellerWalletId",
                 u.id as "sellerId",
                 u.full_name as "sellerName",
+                u.role as "sellerRole",
                 u.country as "countryCode",
                 CASE WHEN subs.status = 'active' AND subs.current_period_end > NOW() THEN 'active' ELSE 'inactive' END as "sellerSubscriptionStatus"
             FROM products p
@@ -79,6 +80,7 @@ export async function getPublicProducts(opts: { includeInactiveSellers?: boolean
                 seller: { id: row.sellerId.toString(), name: row.sellerName },
                 createdAt: new Date(row.created_at || Date.now()).toISOString(),
                 sellerSubscriptionStatus: row.sellerSubscriptionStatus,
+                sellerRole: row.sellerRole,
             viewCount: Number(row.view_count || 0),
             orderCount: Number(row.orderCount || 0),
             commentCount: Number(row.commentCount || 0),
