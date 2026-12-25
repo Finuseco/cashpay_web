@@ -73,6 +73,12 @@ export async function respondDirectCall(id:string,status:string) {
   if(!call||call.ended_at)throw new Error('Appel inexistant ou terminé.');
   const invited=await c.query("SELECT status FROM onchat_call_invitees WHERE call_id=$1 AND user_id=$2 AND status<>'rejected'",[id,user.id]);
   if(Number(call.receiver_id)!==Number(user.id)&&!invited.rows.length)throw new Error('Vous ne pouvez pas répondre à cet appel.');
+  if(status.toUpperCase()==='RINGING') {
+   // Le téléphone du destinataire sonne : on prévient l'appelant (statut « Appel en cours »)
+   if(Number(call.receiver_id)===Number(user.id)&&!call.accepted_at) await emit(c,id,'call.ringing',call.caller_id,user.id);
+   await c.query('COMMIT');
+   return {success:true,call};
+  }
   const accepted=['ACCEPTED','COMPLETED'].includes(status.toUpperCase());
   if(!accepted&&!['REJECTED','BUSY','MISSED'].includes(status.toUpperCase()))throw new Error('Réponse invalide.');
   const alreadyAccepted = invited.rows[0]?.status === 'accepted' || (!invited.rows.length && Boolean(call.accepted_at));
