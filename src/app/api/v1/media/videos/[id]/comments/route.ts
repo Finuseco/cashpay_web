@@ -2,18 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getAuthenticatedUser } from "@/lib/actions/user.actions";
 
-async function getVideo(id: number) {
+async function getVideo(id: number, userId: number | null = null) {
   const result = await db.query(
     `
     SELECT id
     FROM media
     WHERE id = $1
       AND media_type = 'video'
-      AND visibility = 'public'
+      AND (visibility = 'public' OR (owner_type = 'user' AND owner_id = $2::int))
       AND (expires_at IS NULL OR expires_at > NOW())
     LIMIT 1
     `,
-    [id]
+    [id, userId]
   );
 
   return result.rows[0] || null;
@@ -37,7 +37,7 @@ export async function GET(
       );
     }
 
-    const video = await getVideo(id);
+    const video = await getVideo(id, Number((await getAuthenticatedUser())?.id) || null);
 
     if (!video) {
       return NextResponse.json(
@@ -158,7 +158,7 @@ export async function POST(
       );
     }
 
-    const video = await getVideo(id);
+    const video = await getVideo(id, Number((await getAuthenticatedUser())?.id) || null);
 
     if (!video) {
       return NextResponse.json(

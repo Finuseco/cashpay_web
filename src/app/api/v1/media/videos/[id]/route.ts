@@ -58,7 +58,7 @@ async function getVideo(id: number, userId: number | null) {
     FROM media m
     WHERE m.id = $1
       AND m.media_type = 'video'
-      AND m.visibility = 'public'
+      AND (m.visibility = 'public' OR (m.owner_type = 'user' AND m.owner_id = $2::int))
       AND (m.expires_at IS NULL OR m.expires_at > NOW())
     LIMIT 1
     `,

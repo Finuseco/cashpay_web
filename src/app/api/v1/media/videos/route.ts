@@ -357,8 +357,8 @@ export async function GET(request: NextRequest) {
     const publisherId=publisherValue===null?null:Number(publisherValue);
     if(publisherId!==null&&(!Number.isSafeInteger(publisherId)||publisherId<=0))return NextResponse.json({success:false,error:'Créateur invalide.'},{status:400});
     const feed=searchParams.get('feed') || 'mine';
-    if(!['mine','following','explore','favorites'].includes(feed))return NextResponse.json({success:false,error:'Fil invalide.'},{status:400});
-    if(!userId&&!publisherId&&feed!=='explore')return NextResponse.json({success:false,error:'Connectez-vous pour consulter vos abonnements.'},{status:401});
+    if(!['mine','following','explore','favorites','popular'].includes(feed))return NextResponse.json({success:false,error:'Fil invalide.'},{status:400});
+    if(!userId&&!publisherId&&feed!=='explore'&&feed!=='popular')return NextResponse.json({success:false,error:'Connectez-vous pour consulter vos abonnements.'},{status:401});
 
     const limitRaw = Number(searchParams.get("limit") || 20);
     const offsetRaw = Number(searchParams.get("offset") || 0);
@@ -437,12 +437,12 @@ export async function GET(request: NextRequest) {
       LEFT JOIN users publisher_user ON m.owner_type = 'user' AND publisher_user.id = m.owner_id
       LEFT JOIN followable_entities publisher_entity ON m.owner_type <> 'user' AND publisher_entity.id = m.owner_id AND publisher_entity.entity_type = m.owner_type
       WHERE m.media_type = 'video'
-        AND m.visibility = 'public'
+        AND (m.visibility = 'public' OR ($5 = 'mine' AND m.owner_type = 'user' AND m.owner_id = $3::integer))
         AND (m.expires_at IS NULL OR m.expires_at > NOW())
         AND ($4::integer IS NULL OR (m.owner_type='user' AND m.owner_id=$4))
-        AND ($4::integer IS NOT NULL OR $5='explore' OR (m.owner_type='user' AND $5='mine' AND m.owner_id=$3) OR ($5='following' AND m.owner_type='user' AND EXISTS(SELECT 1 FROM user_followers f WHERE f.follower_user_id=$3 AND f.followed_user_id=m.owner_id)) OR ($5='favorites' AND EXISTS(SELECT 1 FROM onchat_video_favorites f WHERE f.user_id=$3 AND f.media_id=m.id)))
+        AND ($4::integer IS NOT NULL OR $5 IN ('explore','popular') OR (m.owner_type='user' AND $5='mine' AND m.owner_id=$3) OR ($5='following' AND m.owner_type='user' AND EXISTS(SELECT 1 FROM user_followers f WHERE f.follower_user_id=$3 AND f.followed_user_id=m.owner_id)) OR ($5='favorites' AND EXISTS(SELECT 1 FROM onchat_video_favorites f WHERE f.user_id=$3 AND f.media_id=m.id)))
 
-      ORDER BY m.created_at DESC, m.id DESC
+      ORDER BY (CASE WHEN $5 = 'popular' THEN (SELECT COUNT(*) FROM media_likes ml3 WHERE ml3.media_id = m.id) ELSE 0 END) DESC, m.created_at DESC, m.id DESC
       LIMIT $1
       OFFSET $2
       `,
