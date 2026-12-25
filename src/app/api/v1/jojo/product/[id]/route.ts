@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getProductById, recordProductView, getStoreFollowerInfo, getUserWishlist } from '@/lib/actions/shopping.actions';
 import { requireJojoUser, jojoFail, blockedSellerIds } from '@/lib/jojo-mobile';
+import { db } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,11 +20,19 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       getUserWishlist(Number(user.id)),
     ]);
 
+    let sellerWalletId: string | null = null;
+    try {
+      if (sellerId) {
+        const w = await db.query('SELECT wallet_id FROM users WHERE id = $1', [sellerId]);
+        sellerWalletId = w.rows[0]?.wallet_id ? String(w.rows[0].wallet_id) : null;
+      }
+    } catch { sellerWalletId = null; }
     const sellerInactive = sellerId ? (await blockedSellerIds([sellerId])).size > 0 : false;
     return NextResponse.json({
       success: true,
       product: {
         sellerInactive,
+        sellerWalletId,
         id: String(p.id),
         name: p.name,
         description: p.description || '',
