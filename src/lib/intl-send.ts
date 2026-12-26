@@ -141,7 +141,7 @@ export async function createSendRequest(user: any, input: CreateSendInput) {
 
 export async function listMySends(userId: number) {
   await ensureIntlSendTable();
-  const { rows } = await db.query('SELECT * FROM intl_send_requests WHERE user_id=$1 ORDER BY id DESC LIMIT 100', [userId]);
+  const { rows } = await db.query(`SELECT s.*, u.full_name AS sender_name, u.phone AS sender_phone, u.id_wallet AS sender_wallet FROM intl_send_requests s JOIN users u ON u.id=s.user_id WHERE s.user_id=$1 ORDER BY s.id DESC LIMIT 100`, [userId]);
   return rows.map(mapRow);
 }
 

@@ -168,7 +168,7 @@ export async function POST(request: NextRequest) {
 
     const publisherIdRaw = formData.get("publisherId");
 
-    const publisherId = publisherIdRaw
+    const publisherId = publisherIdRaw && Number(publisherIdRaw) > 0
       ? Number(publisherIdRaw)
       : Number(user.id);
 
