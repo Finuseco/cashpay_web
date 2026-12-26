@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ClaimError } from '@/lib/global-agent-claims';
+import { originFromRequest } from '@/lib/intl-notify';
 import { requireUser, sendOptions, listMySends, createSendRequest } from '@/lib/intl-send';
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
       provider: String(b.provider ?? ''), amount: Number(b.amount), currency: String(b.currency ?? ''),
       destCountry: String(b.destCountry ?? ''), receiverName: String(b.receiverName ?? ''),
       receiverIdType: b.receiverIdType, receiverIdNumber: b.receiverIdNumber, receiverPhone: b.receiverPhone, pin: String(b.pin ?? ''),
-    });
+    }, originFromRequest(req));
     return NextResponse.json(out);
   } catch (e: any) {
     if (e instanceof ClaimError) return NextResponse.json({ success: false, error: e.message }, { status: e.status });

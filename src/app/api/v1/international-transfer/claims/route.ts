@@ -1,3 +1,4 @@
+import { ensureOriginColumns, originFromRequest, notifyCustomer, providerName, money, dateFr } from '@/lib/intl-notify';
 import { getProfileCompleteness } from '@/lib/profile-completeness';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
@@ -224,6 +225,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    await ensureOriginColumns();
+    const origin = originFromRequest(request);
     const { rows } = await db.query(
       `
       INSERT INTO international_transfer_claims (
@@ -236,9 +239,10 @@ export async function POST(request: NextRequest) {
         receive_in_currency,
         status,
         user_document_id,
-        claim_province
+        claim_province,
+        origin_info
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10::jsonb)
       RETURNING
         id,
         user_id,
@@ -262,11 +266,30 @@ export async function POST(request: NextRequest) {
         senderCountry,
         receiveInCurrency,
         userDocumentId,
-        claimProvince
+        claimProvince,
+        JSON.stringify(origin)
       ]
     );
 
     const claim = rows[0];
+    {
+      const pv = providerName(provider);
+      const cur = String(expectedCurrency || '');
+      const un = await db.query('SELECT full_name FROM users WHERE id=$1', [userId]);
+      notifyCustomer(Number(userId), {
+        subject: `Réclamation ${pv} reçue — N° ${trackingNumber}`,
+        inApp: `Votre réclamation ${pv} (n° ${trackingNumber}) a bien été reçue. Elle sera traitée par l’agent de votre province.`,
+        sms: `CashPay: votre reclamation ${pv} (n° ${trackingNumber}) a bien ete recue. Elle est en cours de verification.`,
+        mail: {
+          title: 'Réclamation bien reçue', statusLabel: 'En cours de vérification', tone: 'info', provider,
+          greeting: `Bonjour ${un.rows[0]?.full_name || ''},`.replace(' ,', ','),
+          intro: `Nous avons bien reçu votre réclamation relative à un envoi ${pv}. Elle va être vérifiée par l’agent habilité de votre province.`,
+          rows: [['Service', pv], ['Numéro de suivi (MTCN / référence)', String(trackingNumber)], ['Pays de l’expéditeur', String(senderCountry || '')], ['Montant déclaré', money(Number(expectedAmount), cur)], ['Devise de réception', String(receiveInCurrency || '')], ['Province de traitement', String(claimProvince)], ['Date', dateFr()]],
+          note: 'Pour accélérer le traitement, vérifiez que votre profil est complet et que l’identité de votre compte correspond à celle du bénéficiaire de l’envoi. Vous serez informé par SMS, WhatsApp et e-mail dès que la décision sera prise.',
+          origin,
+        },
+      }).catch(e => console.error('[claims] notify', e));
+    }
 
     return NextResponse.json(
       {

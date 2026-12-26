@@ -34,6 +34,7 @@ const templatePaths = {
   loanme_member_added: 'loanme_member_added.html',
   b2b_welcome: 'b2b_welcome.html',
   career_status: 'career_status.html',
+  raw: '',
 };
 
 /**
@@ -51,7 +52,7 @@ export async function sendEmail(
     subject: string,
     template: keyof typeof templatePaths,
     data: Record<string, any>,
-    attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>
+    attachments?: Array<{ filename: string; content: Buffer; contentType?: string; cid?: string }>
 ): Promise<EmailResponse> {
   const smtpHost = process.env.SMTP_HOST;
   const smtpPort = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;
@@ -65,32 +66,39 @@ export async function sendEmail(
 
   try {
     // 1. Read base template and specific template
-    const templateFileName = templatePaths[template];
-    if (!templateFileName) {
-        throw new Error(`Template '${template}' not found in templatePaths.`);
+    let finalHtml: string;
+    if (template === 'raw') {
+        finalHtml = String(data.html || '');
+    } else {
+        const templateFileName = templatePaths[template];
+        if (!templateFileName) {
+            throw new Error(`Template '${template}' not found in templatePaths.`);
+        }
+
+        const baseTemplatePath = path.join(process.cwd(), 'src', 'lib', 'email-templates', '_base.html');
+        const specificTemplatePath = path.join(process.cwd(), 'src', 'lib', 'email-templates', templateFileName);
+
+        let baseTemplate = await fs.readFile(baseTemplatePath, 'utf-8');
+        let specificContent = await fs.readFile(specificTemplatePath, 'utf-8');
+
+        // 2. Inject specific content into the base template's body
+        baseTemplate = baseTemplate.replace('{{{body}}}', specificContent);
+
+        // 3. Inject data into the final template using a simple regex replace for Handlebars-like syntax
+        finalHtml = baseTemplate;
+        for (const key in data) {
+            // Ensure data[key] is treated as a string and handle undefined values gracefully
+            const value = data[key] !== undefined && data[key] !== null ? String(data[key]) : '';
+            // This regex handles {{variable}} and {{{variable}}} syntax
+            finalHtml = finalHtml.replace(new RegExp(`{{{?${key}}}}?`, 'g'), () => value);
+        }
+        // Inject the current year and subject
+        finalHtml = finalHtml.replace(new RegExp('{{year}}', 'g'), new Date().getFullYear().toString());
+        finalHtml = finalHtml.replace(new RegExp('{{subject}}', 'g'), () => subject.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'));
+
+
+
     }
-
-    const baseTemplatePath = path.join(process.cwd(), 'src', 'lib', 'email-templates', '_base.html');
-    const specificTemplatePath = path.join(process.cwd(), 'src', 'lib', 'email-templates', templateFileName);
-
-    let baseTemplate = await fs.readFile(baseTemplatePath, 'utf-8');
-    let specificContent = await fs.readFile(specificTemplatePath, 'utf-8');
-
-    // 2. Inject specific content into the base template's body
-    baseTemplate = baseTemplate.replace('{{{body}}}', specificContent);
-
-    // 3. Inject data into the final template using a simple regex replace for Handlebars-like syntax
-    let finalHtml = baseTemplate;
-    for (const key in data) {
-        // Ensure data[key] is treated as a string and handle undefined values gracefully
-        const value = data[key] !== undefined && data[key] !== null ? String(data[key]) : '';
-        // This regex handles {{variable}} and {{{variable}}} syntax
-        finalHtml = finalHtml.replace(new RegExp(`{{{?${key}}}}?`, 'g'), () => value);
-    }
-    // Inject the current year and subject
-    finalHtml = finalHtml.replace(new RegExp('{{year}}', 'g'), new Date().getFullYear().toString());
-    finalHtml = finalHtml.replace(new RegExp('{{subject}}', 'g'), () => subject.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'));
-
 
     // Create a Nodemailer transporter instance
     const transporter = nodemailer.createTransport({

@@ -1,3 +1,4 @@
+import { notifyCustomer, isRejectCode, rejectContent, providerName, money, dateFr, originLabel } from '@/lib/intl-notify';
 import { db } from '@/lib/db';
 import * as bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -167,9 +168,20 @@ export async function approveClaimAsGlobalAgent(agent: any, input: ApproveInput)
   } finally { conn.release(); }
 
   const fmt = `${result.payout.toLocaleString('fr-FR')} ${result.payCur}`;
-  await notify(result.c.owner_id, 'Réclamation payée',
-    `Votre réclamation ${result.c.provider} (n° ${result.c.tracking_number}) a été approuvée : ${fmt} ont été crédités sur votre compte. Réf. ${result.ref}.`,
-    result.c.owner_email, result.c.owner_name);
+  const pv = providerName(result.c.provider);
+  await notifyCustomer(result.c.owner_id, {
+    subject: `Réclamation ${pv} payée — ${fmt}`,
+    inApp: `Votre réclamation ${result.c.provider} (n° ${result.c.tracking_number}) a été approuvée : ${fmt} ont été crédités sur votre compte. Réf. ${result.ref}.`,
+    sms: `CashPay: reclamation ${pv} approuvee. ${fmt} credites sur votre compte. N° ${result.c.tracking_number}. Ref ${result.ref}.`,
+    mail: {
+      title: 'Votre réclamation a été payée', statusLabel: 'Réclamation approuvée', tone: 'success', provider: result.c.provider,
+      greeting: `Bonjour ${result.c.owner_name || ''},`.replace(' ,', ','),
+      intro: `Votre réclamation relative à l’envoi ${pv} a été vérifiée et approuvée. Les fonds sont désormais disponibles sur votre compte CashPay.`,
+      rows: [['Service', pv], ['Numéro de suivi (MTCN / référence)', result.c.tracking_number], ['Pays de l’expéditeur', result.c.sender_country || ''], ['Montant déclaré', money(Number(result.c.expected_amount), String(result.c.expected_currency || ''))], ['Montant crédité', fmt], ['Référence CashPay', result.ref], ['Date de règlement', dateFr()], ['Statut', 'Payée']],
+      note: 'Le montant a été ajouté à votre portefeuille et peut être utilisé immédiatement : transfert, paiement, retrait chez un agent ou conversion. Conservez ce message comme preuve de règlement.',
+      origin: result.c.origin_info,
+    },
+  });
   await notify(agent.id, 'Règlement effectué',
     `Réclamation #${result.c.id} réglée : ${fmt} débités de votre compte agent global. Réf. ${result.ref}.`, agent.email, agent.full_name);
   return { success: true, reference: result.ref, amount: result.payout, currency: result.payCur };
@@ -177,18 +189,37 @@ export async function approveClaimAsGlobalAgent(agent: any, input: ApproveInput)
 
 export async function rejectClaimAsGlobalAgent(agent: any, claimId: number, pin: string, reason: string) {
   await checkPin(agent.id, pin);
-  const why = String(reason || '').trim().slice(0, 300);
-  if (why.length < 3) throw new ClaimError('Indiquez le motif du rejet.');
+  const code = isRejectCode(reason) ? reason : null;
+  const legacy = String(reason || '').trim().slice(0, 300);
+  if (!code && legacy.length < 3) throw new ClaimError('Choisissez le motif du rejet.');
   const s = scopeSql(agent);
+  // Le libellé du motif dépend du service : on lit d'abord la réclamation dans le périmètre de l'agent.
+  const pre = await db.query(
+    `SELECT c.provider FROM international_transfer_claims c JOIN users u ON u.id=c.user_id WHERE c.id=$3 AND ${s.sql}`,
+    [...s.values, claimId]);
+  const provider = pre.rows[0]?.provider || '';
+  const why = code ? rejectContent(code, 'claim', provider).label : legacy;
   const { rows } = await db.query(
     `UPDATE international_transfer_claims c SET status='rejected', rejection_reason=$3, settled_by=$4, settled_at=NOW()
        FROM users u WHERE u.id=c.user_id AND c.id=$5 AND LOWER(c.status)='pending' AND ${s.sql} AND u.id<>$4
        AND NOT EXISTS (SELECT 1 FROM inter_claim_cases k WHERE k.claim_id=c.id)
-      RETURNING c.user_id, c.provider, c.tracking_number, u.email, u.full_name`,
+      RETURNING c.user_id, c.provider, c.tracking_number, c.expected_amount, c.expected_currency, c.sender_country, u.full_name`,
     [...s.values, why, agent.id, claimId]);
   if (!rows.length) throw new ClaimError('Réclamation introuvable, déjà traitée ou hors de votre province.', 409);
   const r = rows[0];
-  await notify(r.user_id, 'Réclamation rejetée',
-    `Votre réclamation ${r.provider} (n° ${r.tracking_number}) a été rejetée : ${why}. Vous pouvez la soumettre à nouveau avec les bonnes informations.`, r.email, r.full_name);
+  const pv = providerName(r.provider);
+  const detail = code ? rejectContent(code, 'claim', r.provider).message : `Motif : ${why}.`;
+  await notifyCustomer(r.user_id, {
+    subject: `Réclamation ${pv} rejetée — ${why}`,
+    inApp: `Votre réclamation ${r.provider} (n° ${r.tracking_number}) a été rejetée : ${why}. Vous pouvez la soumettre à nouveau avec les bonnes informations.`,
+    sms: `CashPay: votre reclamation ${pv} (n° ${r.tracking_number}) a ete rejetee: ${why}. Vous pouvez la soumettre de nouveau.`,
+    mail: {
+      title: 'Votre réclamation n’a pas pu être validée', statusLabel: 'Réclamation rejetée', tone: 'danger', provider: r.provider,
+      greeting: `Bonjour ${r.full_name || ''},`.replace(' ,', ','),
+      intro: `Après vérification, votre réclamation relative à l’envoi ${pv} n’a pas pu être validée.`,
+      rows: [['Motif', why], ['Service', pv], ['Numéro de suivi (MTCN / référence)', r.tracking_number], ['Pays de l’expéditeur', r.sender_country || ''], ['Montant déclaré', money(Number(r.expected_amount), String(r.expected_currency || ''))], ['Date', dateFr()], ['Statut', 'Rejetée']],
+      note: `${detail} Vous pouvez soumettre une nouvelle réclamation une fois les informations corrigées.`,
+    },
+  });
   return { success: true };
 }

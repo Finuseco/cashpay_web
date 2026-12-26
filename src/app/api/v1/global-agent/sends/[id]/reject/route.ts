@@ -10,7 +10,7 @@ export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
     const id = Number((await ctx.params).id);
     if (!Number.isInteger(id) || id <= 0) throw new ClaimError('Demande invalide.');
     const b = await req.json().catch(() => ({}));
-    return NextResponse.json(await rejectSend(agent, id, String(b.pin ?? ''), String(b.reason ?? '')));
+    return NextResponse.json(await rejectSend(agent, id, String(b.pin ?? ''), String(b.reasonCode ?? b.reason ?? '')));
   } catch (e: any) {
     if (e instanceof ClaimError) return NextResponse.json({ success: false, error: e.message }, { status: e.status });
     console.error('[global-agent/sends] reject', e);

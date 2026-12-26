@@ -9,7 +9,7 @@ export async function POST(req: NextRequest, ctx: { params: { id: string } }) {
     const claimId = Number((await ctx.params).id);
     if (!Number.isInteger(claimId) || claimId <= 0) throw new ClaimError('Réclamation invalide.');
     const b = await req.json().catch(() => ({}));
-    return NextResponse.json(await rejectClaimAsGlobalAgent(agent, claimId, String(b.pin ?? ''), String(b.reason ?? '')));
+    return NextResponse.json(await rejectClaimAsGlobalAgent(agent, claimId, String(b.pin ?? ''), String(b.reasonCode ?? b.reason ?? '')));
   } catch (e: any) {
     if (e instanceof ClaimError) return NextResponse.json({ success: false, error: e.message }, { status: e.status });
     console.error('[global-agent/claims] reject', e);

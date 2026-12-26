@@ -1,3 +1,4 @@
+import { notifyCustomer, ensureOriginColumns, isRejectCode, rejectContent, providerName, money, dateFr, originLabel, type OriginInfo } from '@/lib/intl-notify';
 import { getProfileCompleteness, PROFILE_INCOMPLETE_MESSAGE } from '@/lib/profile-completeness';
 import { db } from '@/lib/db';
 import * as bcrypt from 'bcryptjs';
@@ -92,8 +93,9 @@ export interface CreateSendInput {
 }
 
 /** Debite immédiatement (montant + frais) et met la demande en attente chez l'agent global de la province. */
-export async function createSendRequest(user: any, input: CreateSendInput) {
+export async function createSendRequest(user: any, input: CreateSendInput, origin?: OriginInfo) {
   await ensureIntlSendTable();
+  await ensureOriginColumns();
   { const pc = await getProfileCompleteness(Number(user.id)); if (!pc.complete) throw new ClaimError('PROFILE_INCOMPLETE: ' + PROFILE_INCOMPLETE_MESSAGE); }
   await checkPin(user.id, input.pin);
   const provider = String(input.provider || '').toLowerCase();
@@ -124,20 +126,30 @@ export async function createSendRequest(user: any, input: CreateSendInput) {
         JSON.stringify({ provider, destCountry: dest.code, receiverName })]);
     const ins = await conn.query(
       `INSERT INTO intl_send_requests (user_id, provider, amount, fee, currency, origin_country, origin_province, dest_country,
-         receiver_name, receiver_id_type, receiver_id_number, receiver_phone, hold_reference)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+         receiver_name, receiver_id_type, receiver_id_number, receiver_phone, hold_reference, origin_info)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb) RETURNING id`,
       [user.id, provider, q.amount, q.fee, q.currency, user.country, user.province, dest.name, receiverName,
         String(input.receiverIdType || '').slice(0, 40) || null, String(input.receiverIdNumber || '').slice(0, 60) || null,
-        String(input.receiverPhone || '').slice(0, 30) || null, ref]);
+        String(input.receiverPhone || '').slice(0, 30) || null, ref, origin ? JSON.stringify(origin) : null]);
     id = Number(ins.rows[0].id);
     await conn.query('COMMIT');
   } catch (e) { try { await conn.query('ROLLBACK'); } catch {} throw e; }
   finally { conn.release(); }
 
   const label = INTL_SEND_PROVIDERS.find(p => p.code === provider)!.name;
-  await notify(user.id, 'Envoi en cours de traitement',
-    `Votre envoi de ${q.amount.toFixed(2)} ${q.currency} via ${label} vers ${dest.name} (bénéficiaire : ${receiverName}) a été débité (frais ${q.fee.toFixed(2)} ${q.currency}) et transmis à l’agent de votre province. Réf. ${ref}.`,
-    user.email, user.full_name);
+  await notifyCustomer(user.id, {
+    subject: `Demande d’envoi ${label} reçue — Réf. ${ref}`,
+    inApp: `Votre envoi de ${money(q.amount, q.currency)} via ${label} vers ${dest.name} (bénéficiaire : ${receiverName}) a été débité (frais ${money(q.fee, q.currency)}) et transmis à l’agent de votre province. Réf. ${ref}.`,
+    sms: `CashPay: votre demande d'envoi ${label} de ${money(q.amount, q.currency)} vers ${dest.name} est en cours de traitement. Ref ${ref}.`,
+    mail: {
+      title: 'Demande d’envoi reçue', statusLabel: 'En cours de traitement', tone: 'info', provider,
+      greeting: `Bonjour ${user.full_name || ''},`.replace(' ,', ','),
+      intro: `Nous avons bien reçu votre demande d’envoi d’argent via ${label}. Elle a été transmise à l’agent habilité de votre province pour exécution.`,
+      rows: [['Service', label], ['Pays de destination', dest.name], ['Bénéficiaire', receiverName], ['Montant à envoyer', money(q.amount, q.currency)], ['Frais', money(q.fee, q.currency)], ['Total débité', money(q.total, q.currency)], ['Référence CashPay', ref], ['Date', dateFr()]],
+      note: 'Vous recevrez le numéro de suivi (MTCN) et votre reçu dès que l’envoi sera exécuté. En cas de refus, le montant et les frais vous sont intégralement restitués.',
+      origin,
+    },
+  });
   return { success: true, id, reference: ref, amount: q.amount, fee: q.fee, total: q.total, currency: q.currency };
 }
 
@@ -203,9 +215,19 @@ export async function approveSend(agent: any, id: number, pin: string, trackingN
   } catch (e) { try { await conn.query('ROLLBACK'); } catch {} throw e; }
   finally { conn.release(); }
   const label = INTL_SEND_PROVIDERS.find(p => p.code === s.provider)?.name || s.provider;
-  await notify(s.user_id, 'Envoi effectué',
-    `Votre envoi de ${Number(s.amount).toFixed(2)} ${s.currency} via ${label} vers ${s.dest_country} est effectué. Numéro de suivi (MTCN) : ${track}. Bénéficiaire : ${s.receiver_name}. Téléchargez le reçu dans l’application et transmettez-le au bénéficiaire.`,
-    s.owner_email, s.owner_name);
+  await notifyCustomer(s.user_id, {
+    subject: `Envoi ${label} effectué — N° de suivi ${track}`,
+    inApp: `Votre envoi de ${money(Number(s.amount), s.currency)} via ${label} vers ${s.dest_country} est effectué. Numéro de suivi (MTCN) : ${track}. Bénéficiaire : ${s.receiver_name}. Téléchargez le reçu dans l’application et transmettez-le au bénéficiaire.`,
+    sms: `CashPay: envoi ${label} effectue. Montant ${money(Number(s.amount), s.currency)} vers ${s.dest_country}. N° de suivi (MTCN): ${track}. Beneficiaire: ${s.receiver_name}.`,
+    mail: {
+      title: 'Votre envoi a été effectué', statusLabel: 'Envoi exécuté', tone: 'success', provider: s.provider,
+      greeting: `Bonjour ${s.owner_name || ''},`.replace(' ,', ','),
+      intro: `Bonne nouvelle : votre envoi d’argent via ${label} a été exécuté. Voici le détail complet, qui vous sert de reçu.`,
+      rows: [['Service', label], ['Numéro de suivi (MTCN / référence)', track], ['Pays de destination', s.dest_country], ['Bénéficiaire', s.receiver_name], ['Pièce du bénéficiaire', [s.receiver_id_type, s.receiver_id_number].filter(Boolean).join(' — ')], ['Téléphone du bénéficiaire', s.receiver_phone || ''], ['Montant envoyé', money(Number(s.amount), s.currency)], ['Frais', money(Number(s.fee), s.currency)], ['Total débité', money(Number(s.amount) + Number(s.fee), s.currency)], ['Référence CashPay', ref], ['Date de traitement', dateFr()], ['Statut', 'Exécuté']],
+      note: `Communiquez le numéro de suivi ${track} au bénéficiaire. Il pourra retirer les fonds dans une agence ${label} en présentant une pièce d’identité au nom indiqué ci-dessus. Votre reçu PDF est aussi disponible dans l’application CashPay (Envoi d’argent).`,
+      origin: s.origin_info,
+    },
+  });
   await notify(agent.id, 'Envoi traité', `Envoi #${id} traité : ${Number(s.amount).toFixed(2)} ${s.currency} crédités sur votre compte agent global. Réf. ${ref}.`, agent.email, agent.full_name);
   return { success: true, trackingNumber: track, reference: ref };
 }
@@ -214,10 +236,11 @@ export async function approveSend(agent: any, id: number, pin: string, trackingN
 export async function rejectSend(agent: any, id: number, pin: string, reason: string) {
   await ensureIntlSendTable();
   await checkPin(agent.id, pin);
-  const why = String(reason || '').trim().slice(0, 300);
-  if (why.length < 3) throw new ClaimError('Indiquez le motif du rejet.');
+  const code = isRejectCode(reason) ? reason : null;
+  const legacy = String(reason || '').trim().slice(0, 300);
+  if (!code && legacy.length < 3) throw new ClaimError('Choisissez le motif du rejet.');
   const conn = await db.getConnection();
-  let s: any;
+  let s: any; let why = legacy;
   try {
     await conn.query('BEGIN');
     const sc = scopeSql(agent);
@@ -227,6 +250,7 @@ export async function rejectSend(agent: any, id: number, pin: string, reason: st
     s = rows[0];
     if (!s) throw new ClaimError('Demande introuvable ou hors de votre province.', 404);
     if (s.status !== 'pending') throw new ClaimError('Cette demande a déjà été traitée.', 409);
+    if (code) why = rejectContent(code, 'send', s.provider).label;
     await conn.query('SELECT user_id FROM wallets WHERE user_id=$1 FOR UPDATE', [s.user_id]);
     const total = Number(s.amount) + Number(s.fee);
     await conn.query(
@@ -238,8 +262,21 @@ export async function rejectSend(agent: any, id: number, pin: string, reason: st
     await conn.query('COMMIT');
   } catch (e) { try { await conn.query('ROLLBACK'); } catch {} throw e; }
   finally { conn.release(); }
-  await notify(s.user_id, 'Envoi rejeté',
-    `Votre envoi de ${Number(s.amount).toFixed(2)} ${s.currency} vers ${s.dest_country} a été rejeté : ${why}. Le montant et les frais (${(Number(s.amount) + Number(s.fee)).toFixed(2)} ${s.currency}) ont été recrédités sur votre compte.`,
-    s.owner_email, s.owner_name);
+  const rl = providerName(s.provider);
+  const detail = code ? rejectContent(code, 'send', s.provider).message : `Motif : ${why}.`;
+  const back = Number(s.amount) + Number(s.fee);
+  await notifyCustomer(s.user_id, {
+    subject: `Envoi ${rl} non exécuté — ${why}`,
+    inApp: `Votre envoi de ${money(Number(s.amount), s.currency)} vers ${s.dest_country} a été rejeté : ${why}. Le montant et les frais (${money(back, s.currency)}) ont été recrédités sur votre compte.`,
+    sms: `CashPay: votre envoi ${rl} de ${money(Number(s.amount), s.currency)} n'a pas pu etre execute (${why}). ${money(back, s.currency)} ont ete recredites sur votre compte.`,
+    mail: {
+      title: 'Votre envoi n’a pas pu être exécuté', statusLabel: 'Demande rejetée', tone: 'danger', provider: s.provider,
+      greeting: `Bonjour ${s.owner_name || ''},`.replace(' ,', ','),
+      intro: `Nous sommes au regret de vous informer que votre demande d’envoi d’argent via ${rl} n’a pas pu être exécutée.`,
+      rows: [['Motif', why], ['Service', rl], ['Pays de destination', s.dest_country], ['Bénéficiaire', s.receiver_name], ['Montant demandé', money(Number(s.amount), s.currency)], ['Montant restitué (frais inclus)', money(back, s.currency)], ['Référence CashPay', s.hold_reference], ['Date', dateFr()]],
+      note: `${detail} Le montant et les frais ont été intégralement recrédités sur votre compte CashPay. Vous pouvez soumettre une nouvelle demande à tout moment.`,
+      origin: s.origin_info,
+    },
+  });
   return { success: true };
 }
