@@ -10,14 +10,19 @@ import { sendSms } from '@/services/sms';
 import { sendEmail } from '@/services/email';
 import { sendWhatsAppTextMessage } from '@/services/whatsapp';
 
+let remoteReady: Promise<void> | null = null;
+function ensureRemoteColumn(){ if(!remoteReady) remoteReady=db.query('ALTER TABLE inter_agent_memberships ADD COLUMN IF NOT EXISTS remote BOOLEAN NOT NULL DEFAULT FALSE').then(()=>undefined).catch((e:any)=>{console.error('[inter-agent] remote column',e);remoteReady=null;}); return remoteReady; }
 function aliases(value:string) {const code=countryToCode(value);return [...new Set([value,code,countries.find(row=>row.code===code)?.name].filter(Boolean).map(v=>String(v).trim().toLowerCase()))];}
 async function actor(connection?: PoolClient, identity?: Awaited<ReturnType<typeof getAuthenticatedUser>>) {
+ await ensureRemoteColumn();
  const authenticated = identity || (!connection ? await getAuthenticatedUser() : null);
  const fresh = connection && authenticated ? (await connection.query("SELECT id,role,country,province,status,full_name,id_wallet FROM users WHERE id=$1 AND LOWER(status)='active'",[authenticated.id])).rows[0] : null;
  const user = connection ? (fresh && {...authenticated,...fresh}) : authenticated;
  if (!user || String(user.status).toLowerCase()!=='active') throw new Error('Compte actif et authentification requis.');
  const { rows } = await (connection || db).query('SELECT * FROM inter_agent_memberships WHERE user_id = $1 AND active = TRUE', [user.id]);
- if (rows[0] && countryIdentity(rows[0].country)!==countryIdentity(user.country || '')) throw new Error('Juridiction modifiée : une nouvelle nomination est nécessaire.');
+ if (rows[0] && !rows[0].remote && countryIdentity(rows[0].country)!==countryIdentity(user.country || '')) throw new Error('Juridiction modifiée : une nouvelle nomination est nécessaire.');
+ // Agent à distance : il travaille pour la juridiction (pays) de sa nomination, quel que soit son pays de résidence.
+ if (rows[0]?.remote && user) (user as any).country = rows[0].country;
  const manager = ['Admin','SuperAgent'].includes(user.role);
  if (!manager && !rows[0]) throw new Error('Nomination agent inter requise.');
  return { user, membership: rows[0], manager, supervisor: manager || rows[0]?.kind === 'supervisor' };
@@ -51,7 +56,8 @@ async function signal(c: PoolClient, claimId: number, userId: number, title: str
   await c.query("SELECT pg_notify('inter_claim_activity',$1)",[JSON.stringify({userId:target.id,claimId})]);
  }
 }
-export async function appointInterAgent(input: { walletId: string; agency: string; kind: 'agent'|'supervisor'; supervisorWalletId?: string; pin: string; active: boolean; province?: string }) {
+export async function appointInterAgent(input: { walletId: string; agency: string; kind: 'agent'|'supervisor'; supervisorWalletId?: string; pin: string; active: boolean; province?: string; jurisdictionCountry?: string }) {
+ await ensureRemoteColumn();
  const identity=await getAuthenticatedUser();
  if(!identity)throw new Error('Authentification requise.');
  const admin=await requireSuperAgent();
@@ -65,13 +71,18 @@ export async function appointInterAgent(input: { walletId: string; agency: strin
   if (!input.agency?.trim() || !['agent','supervisor'].includes(input.kind)) throw new Error('Agence et fonction requises.');
   const { rows }=await c.query('SELECT id,country,province,role FROM users WHERE id_wallet = $1 FOR UPDATE',[input.walletId.trim().toUpperCase()]);
   if (!rows[0]) throw new Error('Portefeuille introuvable.');
-  if(admin.role!=='Admin' && (countryIdentity(admin.country)!==countryIdentity(rows[0].country || '') || ['Admin','SuperAgent'].includes(rows[0].role))) throw new Error('Ce compte ne relève pas de votre juridiction.');
-  const assignedProvince=input.kind==='agent' ? String(input.province || rows[0].province || '').trim() : null;
+  const wantedCountry=String(input.jurisdictionCountry||'').trim();
+  const jurisdiction=wantedCountry ? (countries.find(row=>row.code===countryToCode(wantedCountry))?.name || wantedCountry) : (rows[0].country || '');
+  if(!jurisdiction)throw new Error('Pays de juridiction requis.');
+  const remote=countryIdentity(jurisdiction)!==countryIdentity(rows[0].country || '');
+  if(admin.role!=='Admin' && (countryIdentity(admin.country)!==countryIdentity(jurisdiction) || ['Admin','SuperAgent'].includes(rows[0].role))) throw new Error('Cette juridiction ne relève pas de votre pays.');
+  if(remote && input.kind==='agent' && !String(input.province||'').trim()) throw new Error('Province d’affectation obligatoire pour un agent à distance.');
+  const assignedProvince=input.kind==='agent' ? String(input.province || (remote ? '' : rows[0].province) || '').trim() : null;
   if(input.kind==='agent' && !assignedProvince)throw new Error('Province d’affectation obligatoire pour un agent inter.');
   let supervisorId: number|null=null;
   if (input.supervisorWalletId?.trim()) {
    const { rows: supervisors }=await c.query("SELECT u.id,u.country FROM users u JOIN inter_agent_memberships m ON m.user_id=u.id WHERE u.id_wallet=$1 AND m.active=TRUE AND m.kind='supervisor'",[input.supervisorWalletId.trim().toUpperCase()]);
-   if (!supervisors[0] || countryIdentity(supervisors[0].country)!==countryIdentity(rows[0].country) || supervisors[0].id===rows[0].id) throw new Error('Superviseur inter actif du même pays requis.');
+   if (!supervisors[0] || countryIdentity(supervisors[0].country)!==countryIdentity(jurisdiction) || supervisors[0].id===rows[0].id) throw new Error('Superviseur inter actif du même pays requis.');
    supervisorId=supervisors[0].id;
   }
   {
@@ -80,8 +91,8 @@ export async function appointInterAgent(input: { walletId: string; agency: strin
    if(held.rows.length && input.kind==='agent'){const outside=await c.query("SELECT 1 FROM inter_claim_cases ic JOIN international_transfer_claims cl ON cl.id=ic.claim_id JOIN users u ON u.id=cl.user_id WHERE ic.agent_user_id=$1 AND ic.status IN ('reserved','disputed') AND LOWER(TRIM(COALESCE(COALESCE(cl.claim_province,u.province),'')))<>LOWER(TRIM($2)) LIMIT 1",[rows[0].id,assignedProvince]);if(outside.rows.length)throw new Error('Des dossiers réservés sont hors de cette province. Intervention nationale requise.');}
    if (held.rows.length && (!input.active || (current.rows[0] && ((current.rows[0].province && current.rows[0].province!==assignedProvince) || current.rows[0].kind!==input.kind || current.rows[0].agency_name!==input.agency.trim() || Number(current.rows[0].supervisor_user_id || 0)!==Number(supervisorId || 0))))) throw new Error('Les dossiers réservés ou en litige doivent être résolus avant changement de fonction, agence, superviseur ou désactivation.');
   }
-  await c.query(`INSERT INTO inter_agent_memberships(user_id,supervisor_user_id,agency_name,country,kind,appointed_by,active,province) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-   ON CONFLICT(user_id) DO UPDATE SET supervisor_user_id=EXCLUDED.supervisor_user_id,agency_name=EXCLUDED.agency_name,province=EXCLUDED.province,country=EXCLUDED.country,kind=EXCLUDED.kind,active=EXCLUDED.active,updated_at=NOW()`,[rows[0].id,supervisorId,input.agency.trim().slice(0,160),rows[0].country,input.kind,admin.id,Boolean(input.active),assignedProvince]);
+  await c.query(`INSERT INTO inter_agent_memberships(user_id,supervisor_user_id,agency_name,country,kind,appointed_by,active,province,remote) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+   ON CONFLICT(user_id) DO UPDATE SET supervisor_user_id=EXCLUDED.supervisor_user_id,agency_name=EXCLUDED.agency_name,province=EXCLUDED.province,country=EXCLUDED.country,kind=EXCLUDED.kind,active=EXCLUDED.active,remote=EXCLUDED.remote,updated_at=NOW()`,[rows[0].id,supervisorId,input.agency.trim().slice(0,160),jurisdiction,input.kind,admin.id,Boolean(input.active),assignedProvince,remote]);
   await c.query("INSERT INTO notifications(user_id,title,description,type,link,is_read) VALUES($1,'Nomination agent inter',$2,'general','/inter-agent',FALSE)",[rows[0].id,`${input.agency.trim()} : ${input.kind}, ${input.active?'actif':'désactivé'}.`]);
   await audit(c,null,admin.id,'APPOINTMENT',{userId:rows[0].id,agency:input.agency,kind:input.kind,active:input.active,province:assignedProvince});
   await c.query('COMMIT'); return { success:true };
@@ -326,3 +337,20 @@ export async function takeOverInterClaim(id:number,suppliedPin:string,maxNet:str
   await c.query('COMMIT');return {success:true};
  }catch(e){await rollback(c,e);throw e;}finally{c.release();}
 }
+
+/** Envois Western Union / MoneyGram / Ria : l'agent inter traite ceux de sa province (ou de toute sa juridiction pour un superviseur). */
+async function sendActor() {
+ const a=await actor();
+ if(!a.membership && !a.manager) throw new Error('Nomination agent inter requise.');
+ const province=provinceScope(a);
+ if(province==='__UNASSIGNED__') throw new Error('Province d’affectation manquante : contactez le responsable national.');
+ const { rows } = await db.query('SELECT email FROM users WHERE id=$1',[a.user.id]);
+ return { id:a.user.id, country:a.user.country, province, id_wallet:a.user.id_wallet, full_name:a.user.full_name, email:rows[0]?.email, anyCountry:a.user.role==='Admin' };
+}
+async function auditSend(userId:number,action:string,detail:object){
+ const c=await db.getConnection(); try{ await audit(c,null,userId,action,detail);}catch(e){console.error('[inter-agent] audit send',e);} finally{c.release();}
+}
+export async function interListSends(status:string){ const { listSendsForAgent }=await import('@/lib/intl-send'); return listSendsForAgent(await sendActor(),status); }
+export async function interApproveSend(id:number,pinValue:string,tracking:string){ const { approveSend }=await import('@/lib/intl-send'); const ag=await sendActor(); const out=await approveSend(ag,id,pinValue,tracking); await auditSend(ag.id,'SEND_APPROVED',{sendId:id,tracking:out.trackingNumber,reason:`Envoi #${id} traité, suivi ${out.trackingNumber}`}); return out; }
+export async function interRejectSend(id:number,pinValue:string,reason:string){ const { rejectSend }=await import('@/lib/intl-send'); const ag=await sendActor(); const out=await rejectSend(ag,id,pinValue,reason); await auditSend(ag.id,'SEND_REJECTED',{sendId:id,reason}); return out; }
+export async function interMe(){ try{ const a=await actor(); return {success:true,isInterAgent:Boolean(a.membership),isManager:a.manager,kind:a.membership?.kind||null,province:a.membership?.province||null}; }catch{ return {success:true,isInterAgent:false}; } }

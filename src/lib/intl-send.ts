@@ -148,8 +148,9 @@ export async function listMySends(userId: number) {
 function scopeSql(agent: any) {
   const code = countryToCode(agent.country) || agent.country;
   return {
-    sql: `LOWER(TRIM(s.origin_province)) = $1 AND LOWER(TRIM(s.origin_country)) = ANY($2::text[])`,
-    values: [norm(agent.province), [...new Set([agent.country, code].filter(Boolean).map(norm))]],
+    // province nulle = toute la juridiction (superviseur) ; anyCountry = administrateur.
+    sql: `($1::text IS NULL OR LOWER(TRIM(s.origin_province)) = $1) AND ($3::boolean OR LOWER(TRIM(s.origin_country)) = ANY($2::text[]))`,
+    values: [agent.province ? norm(agent.province) : null, [...new Set([agent.country, code].filter(Boolean).map(norm))], Boolean(agent.anyCountry)],
   };
 }
 
@@ -163,7 +164,7 @@ export async function listSendsForAgent(agent: any, status: string) {
             d.id_type AS sender_id_type, d.id_number AS sender_id_number
        FROM intl_send_requests s JOIN users u ON u.id = s.user_id
        LEFT JOIN LATERAL (SELECT id_type, id_number FROM user_documents WHERE user_id = s.user_id ORDER BY id DESC LIMIT 1) d ON TRUE
-      WHERE ${sc.sql} AND s.status = $3 ORDER BY s.id DESC LIMIT 200`, [...sc.values, st]);
+      WHERE ${sc.sql} AND s.status = $4 ORDER BY s.id DESC LIMIT 200`, [...sc.values, st]);
   return rows.map(mapRow);
 }
 
@@ -179,7 +180,7 @@ export async function approveSend(agent: any, id: number, pin: string, trackingN
     const sc = scopeSql(agent);
     const { rows } = await conn.query(
       `SELECT s.*, u.email AS owner_email, u.full_name AS owner_name FROM intl_send_requests s JOIN users u ON u.id=s.user_id
-        WHERE s.id=$3 AND ${sc.sql} FOR UPDATE OF s`, [...sc.values, id]);
+        WHERE s.id=$4 AND ${sc.sql} FOR UPDATE OF s`, [...sc.values, id]);
     s = rows[0];
     if (!s) throw new ClaimError('Demande introuvable ou hors de votre province.', 404);
     if (Number(s.user_id) === Number(agent.id)) throw new ClaimError('Vous ne pouvez pas traiter votre propre envoi.', 403);
@@ -220,7 +221,7 @@ export async function rejectSend(agent: any, id: number, pin: string, reason: st
     const sc = scopeSql(agent);
     const { rows } = await conn.query(
       `SELECT s.*, u.email AS owner_email, u.full_name AS owner_name FROM intl_send_requests s JOIN users u ON u.id=s.user_id
-        WHERE s.id=$3 AND ${sc.sql} FOR UPDATE OF s`, [...sc.values, id]);
+        WHERE s.id=$4 AND ${sc.sql} FOR UPDATE OF s`, [...sc.values, id]);
     s = rows[0];
     if (!s) throw new ClaimError('Demande introuvable ou hors de votre province.', 404);
     if (s.status !== 'pending') throw new ClaimError('Cette demande a déjà été traitée.', 409);

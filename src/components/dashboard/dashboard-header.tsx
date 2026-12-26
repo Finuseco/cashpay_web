@@ -134,6 +134,12 @@ export function DashboardHeader({ user, currencies, cards, children, pageTitle }
     router.push('/login');
   };
 
+  const [isInterAgent, setIsInterAgent] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/v1/inter-agent/me', { cache: 'no-store' }).then(r => r.json()).then(d => { if (alive) setIsInterAgent(Boolean(d?.isInterAgent)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.id]);
   const isAgent = user?.role === 'Agent' || user?.role === 'GlobalAgent' || user?.role === 'Admin';
   // Updated to include SubSuperAgent
   const isSuperAgent = user?.role === 'SuperAgent' || user?.role === 'SubSuperAgent' || user?.role === 'Admin';
@@ -277,6 +283,15 @@ export function DashboardHeader({ user, currencies, cards, children, pageTitle }
                         <ActionPanelItem onClick={() => router.push('/agent/dashboard')}>
                           <Briefcase className="mr-2 h-4 w-4" />
                           <span>Espace Agent</span>
+                        </ActionPanelItem>
+                      </>
+                    )}
+                    {isInterAgent && (
+                      <>
+                        <ActionPanelSeparator />
+                        <ActionPanelItem onClick={() => router.push('/inter-agent')}>
+                          <ShieldCheck className="mr-2 h-4 w-4 text-primary" />
+                          <span className="font-bold">Espace Agent interne (Western Union · MoneyGram · Ria)</span>
                         </ActionPanelItem>
                       </>
                     )}

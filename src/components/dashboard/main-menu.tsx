@@ -57,6 +57,7 @@ import {
   Radio,
   Newspaper,
   Megaphone,
+  ShieldCheck,
 } from "lucide-react";
 import { getAuthenticatedUser } from "@/lib/actions/user.actions";
 import { logout } from "@/lib/actions/auth.actions";
@@ -67,6 +68,12 @@ export function MainMenu({ user }: { user: User | null }) {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const { t } = useTranslation();
+  const [isInterAgent, setIsInterAgent] = React.useState(false);
+  React.useEffect(() => {
+    let alive = true;
+    fetch('/api/v1/inter-agent/me', { cache: 'no-store' }).then(r => r.json()).then(d => { if (alive) setIsInterAgent(Boolean(d?.isInterAgent)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.id]);
 
   const menuItems = [
     { href: "/profile", labelKey: "sidebarMyProfile", icon: UserIcon },
@@ -96,8 +103,9 @@ export function MainMenu({ user }: { user: User | null }) {
       { href: "/monpays", labelKey: "actionGridMonPays", icon: Map },
   ];
 
-  const enterpriseActions = [
+  const enterpriseActions: { href: string; labelKey: string; icon: any }[] = [
     { href: "/b2b", labelKey: "actionGridB2B", icon: Briefcase },
+    ...(isInterAgent ? [{ href: "/inter-agent", labelKey: "Agent interne", icon: ShieldCheck }] : []),
   ];
 
   const secondaryMenuItems = [
