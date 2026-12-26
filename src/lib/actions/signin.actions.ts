@@ -115,6 +115,17 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
         return { success: false, error: "Pays invalide." };
     }
 
+    // Nom du pays : toujours celui de la base (countries_list), jamais ce que le client envoie,
+    // pour que la devise nationale et les règles liées au pays retrouvent exactement la même valeur.
+    let canonicalCountry: string = countryInfo.name;
+    try {
+        const cr = await db.query('SELECT name FROM countries_list WHERE UPPER(code) = $1 LIMIT 1', [countryInfo.code.toUpperCase()]);
+        if (cr.rows[0]?.name) canonicalCountry = String(cr.rows[0].name);
+    } catch { /* table absente : on garde le nom de la liste interne */ }
+    formData.country = canonicalCountry;
+
+    const chosenPin = /^\d{4}$/.test(String(formData.pin ?? '')) ? String(formData.pin) : null;
+
     const connection = await db.getConnection();
     
     try {
@@ -128,7 +139,7 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
 
         const agencyPrefix = `${countryInfo.code.toUpperCase()}01`;
         const id_wallet = await generateUniqueWalletId(agencyPrefix, connection);
-        const rawPin = crypto.randomInt(1000, 10000).toString();
+        const rawPin = chosenPin ?? crypto.randomInt(1000, 10000).toString();
         const pinHash = await bcrypt.hash(rawPin, 10);
         
         const profilePhotoPath = await saveBase64Image(formData.profile_photo, 'avatars', id_wallet);
@@ -219,7 +230,9 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
         
         const finalUser = formatUser({ ...newUserPayload, id: userId, created_at: new Date() });
 
-        const welcomeMessage = `Bienvenue chez CashPay All! Votre ID portefeuille: ${id_wallet}. PIN provisoire: ${rawPin}. Changez-le rapidement.`;
+        const welcomeMessage = chosenPin
+            ? `Bienvenue chez CashPay All! Votre ID portefeuille: ${id_wallet}. Votre code PIN (celui que vous avez défini): ${rawPin}. Ne le communiquez à personne.`
+            : `Bienvenue chez CashPay All! Votre ID portefeuille: ${id_wallet}. PIN provisoire: ${rawPin}. Changez-le rapidement.`;
         sendSms(formData.phone, welcomeMessage).catch(console.error);
         sendWhatsAppTextMessage(formData.phone, welcomeMessage).catch(console.error);
 

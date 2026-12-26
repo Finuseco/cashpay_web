@@ -10,7 +10,7 @@ const FAIL = { success: false, error: 'Opération impossible pour le moment. Ré
 export async function GET() {
   try {
     const user = await requireUser();
-    return NextResponse.json({ success: true, ...sendOptions(), sends: await listMySends(user.id) });
+    return NextResponse.json({ success: true, ...(await sendOptions()), sends: await listMySends(user.id) });
   } catch (e: any) {
     if (e instanceof ClaimError) return NextResponse.json({ success: false, error: e.message }, { status: e.status });
     console.error('[intl-send] GET', e); return NextResponse.json(FAIL, { status: 500 });

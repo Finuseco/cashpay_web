@@ -8,7 +8,8 @@ import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { countryToCode } from '@/lib/utils';
 import { sendEmail } from '@/services/email';
 import { ClaimError } from '@/lib/global-agent-claims';
-import { INTL_SEND_COUNTRIES, INTL_SEND_PROVIDERS, INTL_SEND_CURRENCIES } from '@/lib/intl-send-countries';
+import { countries as STATIC_COUNTRIES } from '@/lib/countries';
+import { INTL_SEND_PROVIDERS, INTL_SEND_CURRENCIES } from '@/lib/intl-send-countries';
 
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -45,8 +46,22 @@ export async function requireUser() {
   return u;
 }
 
-export function sendOptions() {
-  return { providers: INTL_SEND_PROVIDERS, countries: INTL_SEND_COUNTRIES, currencies: INTL_SEND_CURRENCIES };
+let countryCache: { at: number; list: Array<{ code: string; name: string }> } | null = null;
+/** Pays de destination : exactement ceux (et les noms officiels) de la table countries_list du serveur. */
+export async function getSendCountries(): Promise<Array<{ code: string; name: string }>> {
+  if (countryCache && Date.now() - countryCache.at < 5 * 60 * 1000) return countryCache.list;
+  let list: Array<{ code: string; name: string }> = [];
+  try {
+    const { rows } = await db.query("SELECT code, name FROM countries_list WHERE status = 'Active' ORDER BY name ASC");
+    list = rows.map((r: any) => ({ code: String(r.code).toUpperCase(), name: String(r.name) }));
+  } catch (e) { console.error('[intl-send] countries_list', e); }
+  if (!list.length) list = STATIC_COUNTRIES.map(c => ({ code: c.code.toUpperCase(), name: c.name }));
+  countryCache = { at: Date.now(), list };
+  return list;
+}
+
+export async function sendOptions() {
+  return { providers: INTL_SEND_PROVIDERS, countries: await getSendCountries(), currencies: INTL_SEND_CURRENCIES };
 }
 
 async function balanceOf(userId: number, currency: string, conn: any = db) {
@@ -100,7 +115,7 @@ export async function createSendRequest(user: any, input: CreateSendInput, origi
   await checkPin(user.id, input.pin);
   const provider = String(input.provider || '').toLowerCase();
   if (!INTL_SEND_PROVIDERS.some(p => p.code === provider)) throw new ClaimError('Service d’envoi invalide.');
-  const dest = INTL_SEND_COUNTRIES.find(c => c.code === String(input.destCountry || '').toUpperCase());
+  const dest = (await getSendCountries()).find(c => c.code === String(input.destCountry || '').toUpperCase());
   if (!dest) throw new ClaimError('Choisissez le pays de destination.');
   const receiverName = String(input.receiverName || '').trim().replace(/\s+/g, ' ');
   if (receiverName.length < 5 || !receiverName.includes(' ')) throw new ClaimError('Saisissez le nom complet du bénéficiaire (nom et prénom, comme sur sa pièce d’identité).');

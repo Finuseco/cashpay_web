@@ -240,6 +240,8 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
     const [profilePhoto, setProfilePhoto] = React.useState<string | null>(null);
     const [idFrontImage, setIdFrontImage] = React.useState<string | null>(null);
     const [signatureData, setSignatureData] = React.useState<string | null>(null);
+    const [pinValue, setPinValue] = React.useState('');
+    const [pinConfirm, setPinConfirm] = React.useState('');
 
     const [cameraModal, setCameraModal] = React.useState<{ open: boolean; target: 'profile' | 'id' | 'signature' | null }>({ open: false, target: null });
     const [facingMode, setFacingMode] = React.useState<'user' | 'environment'>('user');
@@ -379,6 +381,8 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
         if (!profilePhoto) { setValidationDialog({ open: true, message: t('errorProfilePhoto') }); return; }
         if (!idFrontImage) { setValidationDialog({ open: true, message: t('errorIdScan') }); return; }
         if (!signatureData) { setValidationDialog({ open: true, message: t('errorSignature') }); return; }
+        if (!/^\d{4}$/.test(pinValue)) { setValidationDialog({ open: true, message: 'Définissez un code PIN de 4 chiffres.' }); return; }
+        if (pinValue !== pinConfirm) { setValidationDialog({ open: true, message: 'Les deux codes PIN ne correspondent pas.' }); return; }
         if (emailState.status !== 'verified') { setValidationDialog({ open: true, message: t('errorEmailNotVerified') }); return; }
         if (accountType === 'business' && !values.company_name) { form.setError('company_name', { message: 'Le nom de l\'entreprise est requis' }); setValidationDialog({ open: true, message: 'Veuillez saisir le nom de l’entreprise.' }); return; }
         
@@ -396,6 +400,7 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
                   profile_photo: profilePhoto,
                   id_front_image: idFrontImage,
                   signature_image: signatureData,
+                  pin: pinValue,
                   representative: {
                       name: values.representative_name,
                       contact: values.representative_contact,
@@ -635,6 +640,14 @@ export function CompleteProfileForm({ phone, countryCode, countryName, province,
                                         </RadioGroup>
                                     </FormControl><FormMessage /></FormItem>
                                 )}/>
+                            </div>
+
+                            <div className="space-y-3">
+                                <h3 className="text-[10px] font-black uppercase tracking-widest text-primary border-l-4 border-primary pl-3">Code PIN secret</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div><Label>Code PIN (4 chiffres) *</Label><Input type="password" inputMode="numeric" maxLength={4} className="bg-white/10 h-12 border-white/20" value={pinValue} onChange={(e) => setPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))} /></div>
+                                    <div><Label>Confirmer le code PIN *</Label><Input type="password" inputMode="numeric" maxLength={4} className="bg-white/10 h-12 border-white/20" value={pinConfirm} onChange={(e) => setPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 4))} /></div>
+                                </div>
                             </div>
 
                             <Button type="submit" variant="gradient" className="w-full h-14 text-lg font-bold shadow-xl rounded-xl" disabled={isSubmitting}>

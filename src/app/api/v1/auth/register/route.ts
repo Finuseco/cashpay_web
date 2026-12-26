@@ -491,6 +491,9 @@ export async function POST(request: Request) {
 
                 email,
 
+                pin:
+                    /^\d{4}$/.test(String(body?.pin ?? '')) ? String(body.pin) : undefined,
+
                 province:
                     cleanString(body?.province),
 
