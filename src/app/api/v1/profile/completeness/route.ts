@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getAuthenticatedUser } from '@/lib/auth';
+import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { getProfileCompleteness } from '@/lib/profile-completeness';
 
 export const dynamic = 'force-dynamic';
