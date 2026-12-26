@@ -40,9 +40,12 @@ export async function listClaimsForGlobalAgent(agent: any, status: string) {
   const st = ['pending', 'approved', 'rejected'].includes(status) ? status : 'pending';
   const { rows } = await db.query(
     `SELECT c.id, c.provider, c.tracking_number, c.expected_amount, c.expected_currency, c.sender_country,
-            c.receive_in_currency, c.status, c.created_at, c.settled_amount, c.settled_currency, c.rejection_reason,
-            u.full_name, u.phone, u.id_wallet
+            c.receive_in_currency, c.claim_province, c.status, c.created_at, c.settled_amount, c.settled_currency, c.rejection_reason,
+            u.full_name, u.phone, u.id_wallet, u.country AS u_country, u.province AS u_province,
+            d.id_type, d.id_number, d.id_front_image, d.id_back_image
        FROM international_transfer_claims c JOIN users u ON u.id = c.user_id
+       LEFT JOIN LATERAL (SELECT id_type, id_number, id_front_image, id_back_image FROM user_documents
+                           WHERE id = c.user_document_id OR user_id = c.user_id ORDER BY (id = c.user_document_id) DESC, id DESC LIMIT 1) d ON TRUE
       WHERE ${s.sql} AND LOWER(c.status) = $3
       ORDER BY c.id DESC LIMIT 200`, [...s.values, st]);
   return rows.map(r => ({
@@ -52,6 +55,10 @@ export async function listClaimsForGlobalAgent(agent: any, status: string) {
     status: r.status, createdAt: r.created_at, customerName: r.full_name, customerPhone: r.phone,
     customerWallet: r.id_wallet, settledAmount: r.settled_amount != null ? Number(r.settled_amount) : null,
     settledCurrency: r.settled_currency, rejectionReason: r.rejection_reason,
+    customerCountry: r.u_country, customerProvince: r.claim_province || r.u_province,
+    idType: r.id_type, idNumber: r.id_number,
+    idFrontImage: /^(https?:)?\//.test(String(r.id_front_image || '')) ? r.id_front_image : null,
+    idBackImage: /^(https?:)?\//.test(String(r.id_back_image || '')) ? r.id_back_image : null,
   }));
 }
 

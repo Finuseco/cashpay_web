@@ -1,0 +1,242 @@
+import { db } from '@/lib/db';
+import * as bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import { calculateTransactionFee } from '@/lib/actions/wallet.actions';
+import { getAuthenticatedUser } from '@/lib/actions/user.actions';
+import { countryToCode } from '@/lib/utils';
+import { sendEmail } from '@/services/email';
+import { ClaimError } from '@/lib/global-agent-claims';
+import { INTL_SEND_COUNTRIES, INTL_SEND_PROVIDERS, INTL_SEND_CURRENCIES } from '@/lib/intl-send-countries';
+
+const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+let ready: Promise<void> | null = null;
+/** Cree la table si elle est absente (additif, idempotent). */
+export function ensureIntlSendTable(): Promise<void> {
+  if (!ready) {
+    ready = (async () => {
+      try {
+        await db.query(`CREATE TABLE IF NOT EXISTS intl_send_requests (
+          id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), provider TEXT NOT NULL,
+          amount NUMERIC(20,2) NOT NULL, fee NUMERIC(20,2) NOT NULL DEFAULT 0, currency VARCHAR(10) NOT NULL,
+          origin_country TEXT, origin_province TEXT, dest_country TEXT NOT NULL,
+          receiver_name TEXT NOT NULL, receiver_id_type TEXT, receiver_id_number TEXT, receiver_phone TEXT,
+          status TEXT NOT NULL DEFAULT 'pending', hold_reference TEXT, tracking_number TEXT, settlement_reference TEXT,
+          agent_user_id INTEGER, rejection_reason TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), processed_at TIMESTAMPTZ)`);
+        await db.query('CREATE INDEX IF NOT EXISTS idx_intl_send_user ON intl_send_requests(user_id, id DESC)').catch(() => {});
+        await db.query('CREATE INDEX IF NOT EXISTS idx_intl_send_scope ON intl_send_requests(LOWER(TRIM(origin_province)), status)').catch(() => {});
+      } catch (e) { console.error('[intl-send] schema', e); ready = null; }
+    })();
+  }
+  return ready;
+}
+
+export async function requireUser() {
+  const s = await getAuthenticatedUser();
+  if (!s?.id) throw new ClaimError('Authentification requise.', 401);
+  const { rows } = await db.query('SELECT id, full_name, email, country, province, id_wallet, status FROM users WHERE id=$1', [s.id]);
+  const u = rows[0];
+  if (!u) throw new ClaimError('Authentification requise.', 401);
+  if (norm(u.status) !== 'active') throw new ClaimError('Compte inactif.', 403);
+  return u;
+}
+
+export function sendOptions() {
+  return { providers: INTL_SEND_PROVIDERS, countries: INTL_SEND_COUNTRIES, currencies: INTL_SEND_CURRENCIES };
+}
+
+async function balanceOf(userId: number, currency: string, conn: any = db) {
+  const { rows } = await conn.query("SELECT COALESCE((balances->>$2)::numeric,0) AS b FROM wallets WHERE user_id=$1", [userId, currency]);
+  return Number(rows[0]?.b ?? 0);
+}
+
+export async function quoteSend(user: any, amount: number, currency: string) {
+  const cur = String(currency || '').toUpperCase();
+  if (!INTL_SEND_CURRENCIES.includes(cur)) throw new ClaimError('Les envois se font uniquement en USD ou EUR.');
+  if (!Number.isFinite(amount) || amount <= 0) throw new ClaimError('Montant invalide.');
+  const fee = round2(await calculateTransactionFee(amount, cur, 'INTL_SEND', user.country, undefined, user.id));
+  const balance = await balanceOf(user.id, cur);
+  return { amount: round2(amount), currency: cur, fee, total: round2(amount + fee), balance, canSend: balance >= round2(amount + fee) };
+}
+
+async function checkPin(userId: number, pin: string) {
+  if (!/^\d{4}$/.test(String(pin || ''))) throw new ClaimError('Saisissez votre PIN à 4 chiffres.');
+  const { rows } = await db.query('SELECT pin_hash FROM users WHERE id=$1', [userId]);
+  if (!rows[0]?.pin_hash || !(await bcrypt.compare(String(pin), rows[0].pin_hash))) throw new ClaimError('PIN incorrect.', 403);
+}
+
+async function notify(userId: number, title: string, description: string, email?: string | null, name?: string) {
+  try { await db.query("INSERT INTO notifications(user_id,title,description,type,link,is_read) VALUES($1,$2,$3,'general','/receive',FALSE)", [userId, title, description]); } catch (e) { console.error('[intl-send] notif', e); }
+  if (email) {
+    try { await sendEmail(email, title, 'general', { title, greeting: `Bonjour ${name || ''}`.trim(), message: description, signature: 'L’équipe CashPay All' }); }
+    catch (e) { console.error('[intl-send] email', e); }
+  }
+}
+
+const mapRow = (r: any) => ({
+  id: Number(r.id), provider: r.provider, amount: Number(r.amount), fee: Number(r.fee), total: round2(Number(r.amount) + Number(r.fee)),
+  currency: r.currency, originCountry: r.origin_country, originProvince: r.origin_province, destCountry: r.dest_country,
+  receiverName: r.receiver_name, receiverIdType: r.receiver_id_type, receiverIdNumber: r.receiver_id_number, receiverPhone: r.receiver_phone,
+  status: r.status, trackingNumber: r.tracking_number, reference: r.settlement_reference || r.hold_reference,
+  rejectionReason: r.rejection_reason, createdAt: r.created_at, processedAt: r.processed_at,
+  senderName: r.sender_name ?? undefined, senderPhone: r.sender_phone ?? undefined, senderWallet: r.sender_wallet ?? undefined,
+  senderIdType: r.sender_id_type ?? undefined, senderIdNumber: r.sender_id_number ?? undefined,
+});
+
+export interface CreateSendInput {
+  provider: string; amount: number; currency: string; destCountry: string; receiverName: string;
+  receiverIdType?: string; receiverIdNumber?: string; receiverPhone?: string; pin: string;
+}
+
+/** Debite immédiatement (montant + frais) et met la demande en attente chez l'agent global de la province. */
+export async function createSendRequest(user: any, input: CreateSendInput) {
+  await ensureIntlSendTable();
+  await checkPin(user.id, input.pin);
+  const provider = String(input.provider || '').toLowerCase();
+  if (!INTL_SEND_PROVIDERS.some(p => p.code === provider)) throw new ClaimError('Service d’envoi invalide.');
+  const dest = INTL_SEND_COUNTRIES.find(c => c.code === String(input.destCountry || '').toUpperCase());
+  if (!dest) throw new ClaimError('Choisissez le pays de destination.');
+  const receiverName = String(input.receiverName || '').trim().replace(/\s+/g, ' ');
+  if (receiverName.length < 5 || !receiverName.includes(' ')) throw new ClaimError('Saisissez le nom complet du bénéficiaire (nom et prénom, comme sur sa pièce d’identité).');
+  if (!String(user.province || '').trim()) throw new ClaimError('Renseignez votre province dans votre profil avant d’envoyer de l’argent.');
+  const q = await quoteSend(user, Number(input.amount), input.currency);
+
+  const conn = await db.getConnection();
+  let id = 0; let ref = '';
+  try {
+    await conn.query('BEGIN');
+    await conn.query('SELECT user_id FROM wallets WHERE user_id=$1 FOR UPDATE', [user.id]);
+    const debit = await conn.query(
+      `UPDATE wallets SET balances = jsonb_set(COALESCE(balances,'{}'::jsonb), ARRAY[$2::text],
+         to_jsonb(COALESCE((balances->>$2)::numeric,0) - $3::numeric))
+       WHERE user_id=$1 AND COALESCE((balances->>$2)::numeric,0) >= $3::numeric RETURNING user_id`,
+      [user.id, q.currency, q.total]);
+    if (!debit.rows.length) throw new ClaimError(`Solde insuffisant en ${q.currency}. Il faut ${q.total.toFixed(2)} ${q.currency} (frais inclus).`, 402);
+    ref = `SND${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    await conn.query(
+      `INSERT INTO transactions (reference_code, type_code, status, amount, currency, fee, description, sender_id, sender_wallet_id, metadata)
+       VALUES ($1,'INTL_SEND','Pending',$2,$3,$4,$5,$6,$7,$8::jsonb)`,
+      [ref, q.amount, q.currency, q.fee, `Envoi ${provider.replace('_', ' ')} vers ${dest.name}`, user.id, user.id_wallet,
+        JSON.stringify({ provider, destCountry: dest.code, receiverName })]);
+    const ins = await conn.query(
+      `INSERT INTO intl_send_requests (user_id, provider, amount, fee, currency, origin_country, origin_province, dest_country,
+         receiver_name, receiver_id_type, receiver_id_number, receiver_phone, hold_reference)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+      [user.id, provider, q.amount, q.fee, q.currency, user.country, user.province, dest.name, receiverName,
+        String(input.receiverIdType || '').slice(0, 40) || null, String(input.receiverIdNumber || '').slice(0, 60) || null,
+        String(input.receiverPhone || '').slice(0, 30) || null, ref]);
+    id = Number(ins.rows[0].id);
+    await conn.query('COMMIT');
+  } catch (e) { try { await conn.query('ROLLBACK'); } catch {} throw e; }
+  finally { conn.release(); }
+
+  const label = INTL_SEND_PROVIDERS.find(p => p.code === provider)!.name;
+  await notify(user.id, 'Envoi en cours de traitement',
+    `Votre envoi de ${q.amount.toFixed(2)} ${q.currency} via ${label} vers ${dest.name} (bénéficiaire : ${receiverName}) a été débité (frais ${q.fee.toFixed(2)} ${q.currency}) et transmis à l’agent de votre province. Réf. ${ref}.`,
+    user.email, user.full_name);
+  return { success: true, id, reference: ref, amount: q.amount, fee: q.fee, total: q.total, currency: q.currency };
+}
+
+export async function listMySends(userId: number) {
+  await ensureIntlSendTable();
+  const { rows } = await db.query('SELECT * FROM intl_send_requests WHERE user_id=$1 ORDER BY id DESC LIMIT 100', [userId]);
+  return rows.map(mapRow);
+}
+
+function scopeSql(agent: any) {
+  const code = countryToCode(agent.country) || agent.country;
+  return {
+    sql: `LOWER(TRIM(s.origin_province)) = $1 AND LOWER(TRIM(s.origin_country)) = ANY($2::text[])`,
+    values: [norm(agent.province), [...new Set([agent.country, code].filter(Boolean).map(norm))]],
+  };
+}
+
+/** Demandes d'envoi de la province de l'agent global, avec l'identité de l'expéditeur. */
+export async function listSendsForAgent(agent: any, status: string) {
+  await ensureIntlSendTable();
+  const sc = scopeSql(agent);
+  const st = ['pending', 'approved', 'rejected'].includes(status) ? status : 'pending';
+  const { rows } = await db.query(
+    `SELECT s.*, u.full_name AS sender_name, u.phone AS sender_phone, u.id_wallet AS sender_wallet,
+            d.id_type AS sender_id_type, d.id_number AS sender_id_number
+       FROM intl_send_requests s JOIN users u ON u.id = s.user_id
+       LEFT JOIN LATERAL (SELECT id_type, id_number FROM user_documents WHERE user_id = s.user_id ORDER BY id DESC LIMIT 1) d ON TRUE
+      WHERE ${sc.sql} AND s.status = $3 ORDER BY s.id DESC LIMIT 200`, [...sc.values, st]);
+  return rows.map(mapRow);
+}
+
+export async function approveSend(agent: any, id: number, pin: string, trackingNumber: string) {
+  await ensureIntlSendTable();
+  await checkPin(agent.id, pin);
+  const track = String(trackingNumber || '').trim().replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9-]{6,20}$/.test(track)) throw new ClaimError('Saisissez le numéro de suivi (MTCN / référence) remis par le service d’envoi.');
+  const conn = await db.getConnection();
+  let s: any; let ref = '';
+  try {
+    await conn.query('BEGIN');
+    const sc = scopeSql(agent);
+    const { rows } = await conn.query(
+      `SELECT s.*, u.email AS owner_email, u.full_name AS owner_name FROM intl_send_requests s JOIN users u ON u.id=s.user_id
+        WHERE s.id=$3 AND ${sc.sql} FOR UPDATE OF s`, [...sc.values, id]);
+    s = rows[0];
+    if (!s) throw new ClaimError('Demande introuvable ou hors de votre province.', 404);
+    if (Number(s.user_id) === Number(agent.id)) throw new ClaimError('Vous ne pouvez pas traiter votre propre envoi.', 403);
+    if (s.status !== 'pending') throw new ClaimError('Cette demande a déjà été traitée.', 409);
+    await conn.query('SELECT user_id FROM wallets WHERE user_id=$1 FOR UPDATE', [agent.id]);
+    const credit = await conn.query(
+      `UPDATE wallets SET balances = jsonb_set(COALESCE(balances,'{}'::jsonb), ARRAY[$2::text],
+         to_jsonb(COALESCE((balances->>$2)::numeric,0) + $3::numeric)) WHERE user_id=$1 RETURNING user_id`,
+      [agent.id, s.currency, Number(s.amount)]);
+    if (!credit.rows.length) throw new ClaimError('Votre portefeuille est introuvable.', 409);
+    ref = s.hold_reference;
+    await conn.query(
+      `UPDATE transactions SET status='Completed', receiver_id=$2, receiver_wallet_id=$3 WHERE reference_code=$1`, [ref, agent.id, agent.id_wallet]);
+    await conn.query(
+      `UPDATE intl_send_requests SET status='approved', tracking_number=$2, agent_user_id=$3, processed_at=NOW(), settlement_reference=$4 WHERE id=$1`,
+      [id, track, agent.id, ref]);
+    await conn.query('COMMIT');
+  } catch (e) { try { await conn.query('ROLLBACK'); } catch {} throw e; }
+  finally { conn.release(); }
+  const label = INTL_SEND_PROVIDERS.find(p => p.code === s.provider)?.name || s.provider;
+  await notify(s.user_id, 'Envoi effectué',
+    `Votre envoi de ${Number(s.amount).toFixed(2)} ${s.currency} via ${label} vers ${s.dest_country} est effectué. Numéro de suivi (MTCN) : ${track}. Bénéficiaire : ${s.receiver_name}. Téléchargez le reçu dans l’application et transmettez-le au bénéficiaire.`,
+    s.owner_email, s.owner_name);
+  await notify(agent.id, 'Envoi traité', `Envoi #${id} traité : ${Number(s.amount).toFixed(2)} ${s.currency} crédités sur votre compte agent global. Réf. ${ref}.`, agent.email, agent.full_name);
+  return { success: true, trackingNumber: track, reference: ref };
+}
+
+/** Rejet : l'expéditeur est recrédité (montant + frais). */
+export async function rejectSend(agent: any, id: number, pin: string, reason: string) {
+  await ensureIntlSendTable();
+  await checkPin(agent.id, pin);
+  const why = String(reason || '').trim().slice(0, 300);
+  if (why.length < 3) throw new ClaimError('Indiquez le motif du rejet.');
+  const conn = await db.getConnection();
+  let s: any;
+  try {
+    await conn.query('BEGIN');
+    const sc = scopeSql(agent);
+    const { rows } = await conn.query(
+      `SELECT s.*, u.email AS owner_email, u.full_name AS owner_name FROM intl_send_requests s JOIN users u ON u.id=s.user_id
+        WHERE s.id=$3 AND ${sc.sql} FOR UPDATE OF s`, [...sc.values, id]);
+    s = rows[0];
+    if (!s) throw new ClaimError('Demande introuvable ou hors de votre province.', 404);
+    if (s.status !== 'pending') throw new ClaimError('Cette demande a déjà été traitée.', 409);
+    await conn.query('SELECT user_id FROM wallets WHERE user_id=$1 FOR UPDATE', [s.user_id]);
+    const total = Number(s.amount) + Number(s.fee);
+    await conn.query(
+      `UPDATE wallets SET balances = jsonb_set(COALESCE(balances,'{}'::jsonb), ARRAY[$2::text],
+         to_jsonb(COALESCE((balances->>$2)::numeric,0) + $3::numeric)) WHERE user_id=$1`, [s.user_id, s.currency, total]);
+    await conn.query("UPDATE transactions SET status='Failed' WHERE reference_code=$1", [s.hold_reference]);
+    await conn.query(
+      `UPDATE intl_send_requests SET status='rejected', rejection_reason=$2, agent_user_id=$3, processed_at=NOW() WHERE id=$1`, [id, why, agent.id]);
+    await conn.query('COMMIT');
+  } catch (e) { try { await conn.query('ROLLBACK'); } catch {} throw e; }
+  finally { conn.release(); }
+  await notify(s.user_id, 'Envoi rejeté',
+    `Votre envoi de ${Number(s.amount).toFixed(2)} ${s.currency} vers ${s.dest_country} a été rejeté : ${why}. Le montant et les frais (${(Number(s.amount) + Number(s.fee)).toFixed(2)} ${s.currency}) ont été recrédités sur votre compte.`,
+    s.owner_email, s.owner_name);
+  return { success: true };
+}
