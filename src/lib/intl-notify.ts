@@ -25,6 +25,10 @@ export function providerName(p: string): string {
   if (k.includes('western')) return 'Western Union';
   if (k.includes('money')) return 'MoneyGram';
   if (k.includes('ria')) return 'Ria';
+  if (k.includes('canal') || k === 'cplus') return 'Canal+';
+  if (k.includes('startimes')) return 'StarTimes';
+  if (k.includes('bleu') || k.includes('blue') || k === 'blus') return 'Bleu Sat';
+  if (k.includes('easy')) return 'EasyTV';
   return p || 'Transfert international';
 }
 function providerKey(p: string): string | null {
@@ -32,6 +36,10 @@ function providerKey(p: string): string | null {
   if (k.includes('western')) return 'westernunion';
   if (k.includes('money')) return 'moneygram';
   if (k.includes('ria')) return 'ria';
+  if (k.includes('canal') || k === 'cplus') return 'canalplus';
+  if (k.includes('startimes')) return 'startimes';
+  if (k.includes('bleu') || k.includes('blue') || k === 'blus') return 'bleusat';
+  if (k.includes('easy')) return 'easytv';
   return null;
 }
 
@@ -133,7 +141,8 @@ export async function buildProMail(spec: MailSpec): Promise<{ html: string; atta
   const hasProv = pk ? await addImg('provider-logo', ['logos', `${pk}.png`], `${pk}.png`) : false;
   // Image d'en-tête (optionnelle) : public/email/header-<service>.jpg|png, sinon public/email/header.jpg|png
   let hasBg = false;
-  for (const f of [pk ? `header-${pk}.jpg` : '', pk ? `header-${pk}.png` : '', 'header.jpg', 'header.png']) {
+  const isTv = pk === 'canalplus' || pk === 'startimes' || pk === 'bleusat' || pk === 'easytv';
+  for (const f of [pk ? `header-${pk}.jpg` : '', pk ? `header-${pk}.png` : '', isTv ? 'header-tv.jpg' : '', 'header.jpg', 'header.png']) {
     if (!f || hasBg) continue;
     hasBg = await addImg('header-bg', ['email', f], f);
   }
@@ -151,8 +160,10 @@ export async function buildProMail(spec: MailSpec): Promise<{ html: string; atta
 <body style="margin:0;padding:0;background:#f1eaf8;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#2b2140">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f1eaf8"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="max-width:640px;width:100%;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e3d7f1">
-  <tr><td ${hasBg ? 'background="cid:header-bg" style="background:#190a28 url(cid:header-bg) center/cover no-repeat;padding:26px 28px 70px"' : 'style="background:#190a28;background-image:linear-gradient(135deg,#190a28,#4b1a8a 70%,#7a22d4);padding:26px 28px 40px"'} bgcolor="#190a28">${logos}</td></tr>
-  <tr><td style="padding:0 28px"><div style="margin-top:-22px;background:${toneBg};border:1px solid ${tone};border-radius:12px;padding:14px 18px">
+  ${hasBg
+    ? '<tr><td style="padding:0;line-height:0;font-size:0"><img src="cid:header-bg" alt="CashPay" width="640" style="display:block;width:100%;max-width:640px;height:auto;border:0"></td></tr>'
+    : `<tr><td style="background:#190a28;background-image:linear-gradient(135deg,#190a28,#4b1a8a 70%,#7a22d4);padding:26px 28px 40px" bgcolor="#190a28">${logos}</td></tr>`}
+  <tr><td style="padding:0 28px"><div style="margin-top:${hasBg ? 18 : -22}px;background:${toneBg};border:1px solid ${tone};border-radius:12px;padding:14px 18px">
       <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:${tone};font-weight:700">${esc(spec.statusLabel)}</div>
       <div style="font-size:20px;font-weight:700;color:#190a28;margin-top:3px">${esc(spec.title)}</div></div></td></tr>
   <tr><td style="padding:22px 28px 6px;font-size:15px;line-height:1.65">

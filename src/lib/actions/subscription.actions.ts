@@ -1,4 +1,5 @@
 'use server';
+import { notifyTvOutcome } from '@/lib/tv-notify';
 import {db} from '@/lib/db';
 import {getAuthenticatedUser} from '@/lib/actions/user.actions';
 import {executeTvSubscription} from '@/lib/ussd/ussd.actions';
@@ -12,7 +13,11 @@ export async function payServiceSubscription(input:{offerId:number;smartcard:str
   const user=await getAuthenticatedUser();if(!user||String(user.status).toLowerCase()!=='active')throw new Error('Session active requise.');
   if(!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.requestKey||''))throw new Error('Identifiant de demande invalide.');
   if(!Number.isSafeInteger(input.offerId)||input.offerId<=0||!Number.isFinite(input.maxDebit)||input.maxDebit<=0||!/^\d{4}$/.test(input.pin))throw new Error('Forfait, montant confirmé et PIN à quatre chiffres requis.');
-  return await executeTvSubscription(user,'',input.smartcard,{id:input.offerId},input.currency,input.pin,input.maxDebit,input.requestKey);
+  const res:any=await executeTvSubscription(user,'',input.smartcard,{id:input.offerId},input.currency,input.pin,input.maxDebit,input.requestKey);
+  if(res&&!res.alreadyProcessed&&!(res.success===false&&/PIN incorrect/i.test(String(res.error||'')))){
+   notifyTvOutcome({userId:Number(user.id),offerId:input.offerId,smartcard:input.smartcard,currency:input.currency,amount:input.maxDebit,ok:!!res.success,reason:res.error}).catch(()=>{});
+  }
+  return res;
  }catch(error:any){return {success:false,error:error.code==='42P01'?'Schéma des abonnements indisponible. Aucun paiement confirmé.':error.message};}
 }
 /** Retained so old clients fail explicitly rather than submitting a client-selected tariff. */
