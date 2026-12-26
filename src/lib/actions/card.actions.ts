@@ -1,5 +1,6 @@
 'use server';
 
+import { getProfileCompleteness } from '@/lib/profile-completeness';
 import type { User, Card, SavedCard } from '@/lib/types';
 import { db } from '../db';
 import { handleDbError, saveBase64Image, getUserFromDb } from './helpers';
@@ -59,6 +60,7 @@ export async function purchaseCard(args: {
     pin: string;
 }): Promise<{ success: boolean; error?: string }> {
     const { user, card_type, brand, currency, pin } = args;
+    { const pc = await getProfileCompleteness(Number(user.id)); if (!pc.complete) return { success: false, error: 'PROFILE_INCOMPLETE: Complétez votre profil (identité, photo, signature) pour obtenir une carte Visa ou Mastercard.' }; }
     const normalizedCurrency = currency.toUpperCase();
     const connection = await db.getConnection();
 

@@ -1,3 +1,4 @@
+import { getProfileCompleteness } from '@/lib/profile-completeness';
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -117,6 +118,16 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 }
       );
+    }
+
+    {
+      const pc = await getProfileCompleteness(Number(userId));
+      if (!pc.complete) {
+        return NextResponse.json(
+          { success: false, code: 'PROFILE_INCOMPLETE', error: 'Complétez votre profil (identité, photo, signature) pour utiliser ce service.', missing: pc.labels },
+          { status: 403 }
+        );
+      }
     }
 
     /*

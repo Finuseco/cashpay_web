@@ -1,3 +1,4 @@
+import { getProfileCompleteness, PROFILE_INCOMPLETE_MESSAGE } from '@/lib/profile-completeness';
 import { db } from '@/lib/db';
 import * as bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -93,6 +94,7 @@ export interface CreateSendInput {
 /** Debite immédiatement (montant + frais) et met la demande en attente chez l'agent global de la province. */
 export async function createSendRequest(user: any, input: CreateSendInput) {
   await ensureIntlSendTable();
+  { const pc = await getProfileCompleteness(Number(user.id)); if (!pc.complete) throw new ClaimError('PROFILE_INCOMPLETE: ' + PROFILE_INCOMPLETE_MESSAGE); }
   await checkPin(user.id, input.pin);
   const provider = String(input.provider || '').toLowerCase();
   if (!INTL_SEND_PROVIDERS.some(p => p.code === provider)) throw new ClaimError('Service d’envoi invalide.');
