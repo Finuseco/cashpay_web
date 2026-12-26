@@ -174,6 +174,7 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
             email: formData.email,
             phone: formData.phone,
             country: formData.country, 
+            province: formData.province || null,
             city: formData.city,
             address: formData.address,
             profession: formData.profession,
@@ -206,11 +207,13 @@ export async function registerNewAccount(data: any): Promise<{ success: boolean;
         }
         await connection.query('INSERT INTO wallets (user_id, id_wallet, balances) VALUES ($1, $2, $3::jsonb)', [userId, id_wallet, initialBalances]);
         
-        await connection.query(
-            `INSERT INTO user_documents (user_id, id_type, id_number, id_front_image)
-             VALUES ($1, $2, $3, $4)`,
-            [userId, formData.id_type, formData.id_number, idFrontImagePath]
-        );
+        if (formData.id_number) {
+            await connection.query(
+                `INSERT INTO user_documents (user_id, id_type, id_number, id_front_image)
+                 VALUES ($1, $2, $3, $4)`,
+                [userId, formData.id_type, formData.id_number, idFrontImagePath]
+            );
+        }
 
         await connection.query('COMMIT');
         

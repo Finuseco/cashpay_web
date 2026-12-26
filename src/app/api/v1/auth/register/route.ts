@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { PROVINCES_BY_COUNTRY } from '@/lib/provinces';
 import {
     checkAvailability,
     sendEmailOtp,
@@ -432,6 +433,22 @@ export async function POST(request: Request) {
                 );
             }
 
+            {
+                const isBiz = accountType === 'business';
+                const bad = (msg: string) => NextResponse.json({ success: false, error: msg }, { status: 400 });
+                if (!email) return bad("L'adresse e-mail est requise.");
+                if (isBiz && !cleanString(body?.company_name)) return bad("Le nom de l'entreprise est requis.");
+                if (!isBiz) {
+                    if (!cleanString(body?.first_name) || !cleanString(body?.last_name)) return bad('Nom et prénom requis.');
+                    if (!cleanString(body?.gender)) return bad('Choisissez le sexe.');
+                    if (!cleanString(body?.birth_date)) return bad('La date de naissance est requise.');
+                }
+                const prov = cleanString(body?.province);
+                if (!prov) return bad('Choisissez votre province.');
+                const list = PROVINCES_BY_COUNTRY[String(countryCode).toUpperCase()];
+                if (list && !list.includes(prov)) return bad('Province invalide pour ce pays.');
+            }
+
             /*
              * On ne transmet pas tout le body.
              *
@@ -473,6 +490,9 @@ export async function POST(request: Request) {
                     cleanString(body?.nationality),
 
                 email,
+
+                province:
+                    cleanString(body?.province),
 
                 city:
                     cleanString(body?.city),
