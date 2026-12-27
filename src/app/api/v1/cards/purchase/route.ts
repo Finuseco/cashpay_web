@@ -1,3 +1,4 @@
+import { cardErrorMessage } from '@/lib/card-errors';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { purchaseCard } from '@/lib/actions/card.actions';
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
         return NextResponse.json(result);
     } catch (error: any) {
         return NextResponse.json(
-            { success: false, error: error?.message || 'Échec de l’achat de la carte.' },
+            { success: false, error: cardErrorMessage(error, 'Échec de l’achat de la carte.') },
             { status: 500 }
         );
     }

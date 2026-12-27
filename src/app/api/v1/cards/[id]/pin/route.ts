@@ -1,3 +1,4 @@
+import { cardErrorMessage } from '@/lib/card-errors';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { setCardPin } from '@/lib/actions/card.actions';
@@ -36,7 +37,7 @@ export async function POST(
         return NextResponse.json(
             {
                 success: false,
-                error: error?.message || 'Impossible de modifier le PIN de la carte.'
+                error: cardErrorMessage(error, 'Impossible de modifier le PIN de la carte.')
             },
             { status: 500 }
         );

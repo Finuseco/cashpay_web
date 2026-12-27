@@ -1,3 +1,4 @@
+import { cardErrorMessage } from '@/lib/card-errors';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { toggleCardStatus } from '@/lib/actions/card.actions';
@@ -26,7 +27,7 @@ export async function POST(
         return NextResponse.json(
             {
                 success: false,
-                error: error?.message || 'Impossible de dégeler la carte.'
+                error: cardErrorMessage(error, 'Impossible de dégeler la carte.')
             },
             { status: 500 }
         );

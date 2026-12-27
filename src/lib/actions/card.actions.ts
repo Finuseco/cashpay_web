@@ -1,5 +1,6 @@
 'use server';
 
+import { cardErrorMessage } from '@/lib/card-errors';
 import { ensureCardMirrorSchema, enqueueCardMirror } from '@/lib/card-mirror';
 import { getProfileCompleteness } from '@/lib/profile-completeness';
 import type { User, Card, SavedCard } from '@/lib/types';
@@ -8,6 +9,7 @@ import { handleDbError, saveBase64Image, getUserFromDb } from './helpers';
 import { createTransaction } from './transaction.actions';
 import {
     issueFYATUCard,
+    resolveFYATUBin,
     createOrUpdateFYATUUser,
     transitionCardState,
     getSensitiveCardData,
@@ -69,19 +71,11 @@ export async function purchaseCard(args: {
     try {
         await connection.query('BEGIN');
 
-        const fyatuConfig: any = config.fyatu as any;
         const normalizedBrand = brand.toLowerCase();
-        const brandProductKeys = card_type === 'virtuelle'
-            ? (normalizedBrand === 'visa'
-                ? ['productTokenVisaVirtual', 'productTokenVirtualVisa']
-                : ['productTokenMastercardVirtual', 'productTokenVirtualMastercard'])
-            : (normalizedBrand === 'visa'
-                ? ['productTokenVisaPhysical', 'productTokenPhysicalVisa']
-                : ['productTokenMastercardPhysical', 'productTokenPhysicalMastercard']);
-        const productToken = brandProductKeys.map((k:string)=>fyatuConfig[k]).find(Boolean)
-            || (card_type === 'virtuelle' ? fyatuConfig.productTokenVirtual : fyatuConfig.productTokenPhysical);
-
-        if (!productToken) throw new Error(`Configuration FYATU manquante pour le type ${card_type}.`);
+        if (card_type !== 'virtuelle') throw new Error('Les cartes physiques ne sont pas encore disponibles. Choisissez une carte virtuelle.');
+        if (!['USD', 'EUR'].includes(normalizedCurrency)) throw new Error('Les cartes sont disponibles uniquement en USD et en EUR.');
+        const productToken = await resolveFYATUBin(normalizedBrand, normalizedCurrency);
+        if (!productToken) throw new Error(`La carte ${brand.toUpperCase()} ${normalizedCurrency} n'est pas disponible pour le moment.`);
         if (!['USD', 'EUR'].includes(normalizedCurrency)) {
             throw new Error('FYATU Card v3 supporte uniquement les cartes USD et EUR.');
         }
@@ -96,9 +90,9 @@ export async function purchaseCard(args: {
         const userToken = `user_cp_${user.id}`;
         const cardholder = await createOrUpdateFYATUUser({ token: userToken, user });
         const cardholderId = cardholder?.id;
-        if (!cardholderId) throw new Error('FYATU n’a pas retourné de cardholderId.');
+        if (!cardholderId) throw new Error('Impossible de préparer votre profil carte pour le moment. Veuillez réessayer.');
         if (String(cardholder.kycStatus || '').toUpperCase() !== 'ACCEPTED' && String(cardholder.kycStatus || '').toUpperCase() !== 'VERIFIED') {
-            throw new Error('Le profil doit avoir un KYC FYATU accepté avant l’émission de la carte.');
+            throw new Error('Votre profil doit être vérifié avant l’émission de la carte. Veuillez compléter vos informations d’identité.');
         }
 
         // FYATU exige un financement initial >= 5 USD/EUR. Le financement est débité du wallet programme FYATU, pas du wallet utilisateur CashPay.
@@ -168,7 +162,7 @@ export async function purchaseCard(args: {
         return { success: true };
     } catch (error: any) {
         await connection.query('ROLLBACK');
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     } finally {
         connection.release();
     }
@@ -192,7 +186,7 @@ export async function updateSpendingSource(cardId: string, userId: number, type:
 
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -225,7 +219,7 @@ export async function linkCpkToCard(cardId: string, userId: number, cpkSignature
         await enqueueCardMirror(userId, String(cardRows[0].currency)).catch(() => {});
         return { success: true, amount: r.amount, currency: r.currency };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -244,7 +238,7 @@ export async function unlinkCpkFromCard(cardId: string, userId: number): Promise
 
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -347,7 +341,7 @@ export async function toggleCardStatus(cardId: string, userId: number, status: '
             card: await getCardById(cardId, userId) as Card
         };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -360,7 +354,7 @@ export async function terminateCard(cardId: string, userId: number, reasonCode: 
         await db.query('UPDATE cards SET status = $1 WHERE id = $2', ['cancelled', cardId]);
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -373,7 +367,7 @@ export async function setCardPin(cardId: string, userId: number, pin: string): P
         await setFYATUPin(providerCardId(rows[0]), pin, crypto.randomUUID(), '127.0.0.1');
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -386,7 +380,7 @@ export async function updateCardMetadata(cardId: string, userId: number, nicknam
         void nickname;
         return { success: false, error: 'Le renommage de carte n’est pas encore exposé par le schéma DB/API FYATU v3 actuel.' };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -437,7 +431,7 @@ export async function revealCardDetails(cardId: string, userId: number): Promise
             expiry: expiry || undefined
         };
     } catch (error: any) {
-        return { success: false, error: error?.message || 'Impossible de récupérer les détails de la carte.' };
+        return { success: false, error: cardErrorMessage(error, 'Impossible de récupérer les détails de la carte.') };
     }
 }
 
@@ -453,7 +447,7 @@ export async function requestCardDeletion(cardId: string, userId: number): Promi
         await db.query('UPDATE cards SET status = $1 WHERE id = $2 AND user_id = $3', ['pending_cancellation', cardId, userId]);
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -490,7 +484,7 @@ export async function activatePhysicalCard(cardId: string, userId: number): Prom
         await db.query('UPDATE cards SET status = $1 WHERE id = $2', ['active', cardId]);
         return { success: true, card: await getCardById(cardId, userId) as Card };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }
 
@@ -641,6 +635,6 @@ export async function deleteSavedCardForCurrentUser(cardId: number): Promise<{ s
         if (!rowCount || rowCount === 0) return { success: false, error: 'Carte introuvable.' };
         return { success: true };
     } catch (error: any) {
-        return { success: false, error: error.message };
+        return { success: false, error: cardErrorMessage(error) };
     }
 }

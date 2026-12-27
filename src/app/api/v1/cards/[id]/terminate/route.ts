@@ -1,3 +1,4 @@
+import { cardErrorMessage } from '@/lib/card-errors';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { terminateCard } from '@/lib/actions/card.actions';
@@ -40,7 +41,7 @@ export async function POST(
         return NextResponse.json(
             {
                 success: false,
-                error: error?.message || 'Impossible de résilier la carte.'
+                error: cardErrorMessage(error, 'Impossible de résilier la carte.')
             },
             { status: 500 }
         );

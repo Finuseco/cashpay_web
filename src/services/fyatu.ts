@@ -346,3 +346,33 @@ export async function setFYATUCardLimits(cardId: string, limits: { daily?: numbe
 export async function freezeFYATUCard(cardId: string) {
     return unwrap(await fyatuRequest(`/cards/${cardId}/freeze`, 'POST'));
 }
+
+
+let binCache: { at: number; list: any[] } | null = null;
+
+/** Liste des BIN (produits de carte) disponibles pour notre programme. Mise en cache 10 minutes. */
+export async function listFYATUBins(): Promise<any[]> {
+    if (binCache && Date.now() - binCache.at < 10 * 60_000) return binCache.list;
+    const data = unwrap<any>(await fyatuRequest('/bins', 'GET'));
+    const list: any[] = Array.isArray(data) ? data : (Array.isArray(data?.bins) ? data.bins : (Array.isArray(data?.items) ? data.items : []));
+    binCache = { at: Date.now(), list };
+    return list;
+}
+
+/**
+ * Choisit le BIN à utiliser pour une marque/devise (carte virtuelle).
+ * Priorité : variable d'environnement FYATU_BIN_<MARQUE>_<DEVISE> (ex. FYATU_BIN_VISA_USD), sinon premier BIN « issuable » correspondant.
+ */
+export async function resolveFYATUBin(brand: string, currency: string): Promise<string | null> {
+    const b = brand.toUpperCase();
+    const c = currency.toUpperCase();
+    const forced = process.env[`FYATU_BIN_${b}_${c}`] || process.env[`FYATU_BIN_${b}`];
+    if (forced) return forced.trim();
+    const bins = await listFYATUBins();
+    const match = bins.find(x =>
+        String(x.scheme || '').toUpperCase() === b &&
+        String(x.currency || '').toUpperCase() === c &&
+        String(x.formFactor || 'VIRTUAL').toUpperCase() === 'VIRTUAL' &&
+        x.issuable !== false);
+    return match?.binId || null;
+}
