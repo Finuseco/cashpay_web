@@ -5,6 +5,7 @@ import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { saveBase64Image } from '@/lib/actions/helpers';
 import { PROVINCES_BY_COUNTRY } from '@/lib/provinces';
 import { getProfileCompleteness } from '@/lib/profile-completeness';
+import { verifyUserPin } from '@/lib/actions/auth.actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,11 +25,13 @@ export async function POST(req: Request) {
   try { body = await req.json(); } catch { return bad('Requête invalide.'); }
 
   const pin = String(body.pin || '');
-  if (!/^\d{4}$/.test(pin)) return bad('Saisissez votre PIN à 4 chiffres.');
+  if (!/^\d{4,6}$/.test(pin)) return bad('Saisissez votre code PIN.');
   const { rows } = await db.query('SELECT * FROM users WHERE id=$1', [userId]);
   const u: any = rows[0];
   if (!u) return bad('Utilisateur introuvable.', 404);
-  if (!u.pin_hash || !(await bcrypt.compare(pin, u.pin_hash))) return bad('PIN incorrect.', 403);
+  // Même vérification que la connexion : accepte les PIN chiffrés ($2a/$2b/$2y) et les anciens PIN en clair (migrés au passage).
+  const pv = await verifyUserPin(userId, pin);
+  if (!pv.success) return bad(pv.error || 'Code PIN incorrect.', 400);
 
   const sets: string[] = [];
   const vals: any[] = [];

@@ -18,9 +18,14 @@ const config = {
     fxPortalSecret: process.env.FX_PORTAL_JWT_SECRET,
   },
   fyatu: {
-    baseUrl: process.env.FYATU_API_URL || 'https://api.fyatu.com/api/v3',
-    appId: process.env.FYATU_APP_ID,
-    secretKey: process.env.FYATU_SECRET_KEY,
+    // Environnement : 'SANDBOX' (essais) ou 'LIVE' (réel). Passer à 'LIVE' avec la clé réelle au lancement.
+    environment: (process.env.FYATU_ENVIRONMENT || 'SANDBOX').toUpperCase() === 'LIVE' ? 'LIVE' : 'SANDBOX',
+    // Adresse de l'API Fyatu v3.20 (déduite de l'environnement ; plus de FYATU_API_URL).
+    baseUrl: (process.env.FYATU_ENVIRONMENT || 'SANDBOX').toUpperCase() === 'LIVE'
+      ? 'https://api.fyatu.com/api/v3.20'
+      : 'https://sandbox-api.fyatu.com/api/v3.20',
+    // Clé API (secret : reste dans le .env). Acceptée sous FYATU_API_KEY, ou FYATU_SECRET_KEY si déjà posée.
+    apiKey: (process.env.FYATU_API_KEY || process.env.FYATU_SECRET_KEY || '').trim(),
     // ---- Réglages cartes (modifiables ici, plus besoin du fichier .env) ----
     // Devises de carte autorisées (Fyatu : USD et EUR uniquement).
     currencies: ['USD', 'EUR'] as string[],

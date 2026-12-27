@@ -36,6 +36,7 @@ export function ensureCardMirrorSchema(): Promise<void> {
                 await db.query(`ALTER TABLE cards ADD COLUMN IF NOT EXISTS mirror_prebooked NUMERIC(14,2) NOT NULL DEFAULT 0`);
                 await db.query(`ALTER TABLE cards ADD COLUMN IF NOT EXISTS mirror_prebooked_at TIMESTAMPTZ`);
                 await db.query(`ALTER TABLE cards ADD COLUMN IF NOT EXISTS mirror_limits_set BOOLEAN NOT NULL DEFAULT FALSE`);
+                await db.query(`CREATE TABLE IF NOT EXISTS fyatu_cardholders (user_id INTEGER PRIMARY KEY, cardholder_id TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
                 await db.query(`CREATE TABLE IF NOT EXISTS card_sync_queue (
                     user_id INTEGER NOT NULL, currency TEXT NOT NULL,
                     requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), not_before TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -277,7 +278,25 @@ async function ensureLimits(card: any) {
     }
 }
 
+/** Carte créée en différé (CREATING) : dès que le fournisseur la déclare ACTIVE, on l'active chez nous et on lance le miroir. */
+export async function activateCardIfIssued(cardId: number): Promise<boolean> {
+    const { rows } = await db.query('SELECT * FROM cards WHERE id = $1', [cardId]);
+    const c = rows[0];
+    if (!c?.card_provider_id || String(c.status).toLowerCase() === 'active') return false;
+    if (c.last4) return false; // inactive = gelée, pas en création
+    const p: any = await getFYATUCard(c.card_provider_id).catch(() => null);
+    if (!p || String(p.status || '').toUpperCase() !== 'ACTIVE') return false;
+    const [mm, yy] = String(p.expirationDate || '').split('/');
+    await db.query(`UPDATE cards SET status='active', last4=COALESCE($2,last4), exp_month=COALESCE($3,exp_month), exp_year=COALESCE($4,exp_year) WHERE id=$1`,
+        [c.id, p.last4 || null, Number(mm) || null, Number(yy) || null]);
+    await enqueueCardMirror(Number(c.user_id), String(c.currency).toUpperCase()).catch(() => {});
+    return true;
+}
+
 async function periodicChecks() {
+    const { rows: waiting } = await db.query(
+        `SELECT id FROM cards WHERE card_provider_id IS NOT NULL AND LOWER(COALESCE(status,'')) = 'inactive' AND last4 IS NULL AND created_at > NOW() - INTERVAL '3 hours' LIMIT 20`);
+    for (const w of waiting) await activateCardIfIssued(Number(w.id)).catch(() => {});
     const { rows } = await db.query(
         `SELECT * FROM cards WHERE card_provider_id IS NOT NULL AND LOWER(COALESCE(status,'')) IN ('active','inactive')
          ORDER BY mirror_checked_at NULLS FIRST LIMIT 20`);
@@ -393,6 +412,15 @@ export async function handleFyatuEvent(body: any): Promise<{ ok: boolean; duplic
         enqueueFor = { userId, currency };
 
         switch (event) {
+            case 'card.issued': {
+                // Émission asynchrone terminée : la carte devient utilisable (statut, 4 derniers chiffres, expiration).
+                const exp = String(data.expirationDate || data.expiryDate || '');
+                const [mm, yy] = exp.split('/');
+                await client.query(
+                    `UPDATE cards SET status = 'active', last4 = COALESCE($2, last4), exp_month = COALESCE($3, exp_month), exp_year = COALESCE($4, exp_year) WHERE id = $1`,
+                    [card.id, data.last4 || null, Number(mm) || null, Number(yy) || null]);
+                break; // enqueueFor reste actif : le miroir aligne la carte sur le portefeuille
+            }
             case 'card.funded':
             case 'card.fund.succeeded': {
                 const op = await client.query(`UPDATE card_mirror_ops SET status='DONE', updated_at=NOW() WHERE reference=$1 AND status IN ('PENDING','UNKNOWN') RETURNING id`, [data.reference || '']);

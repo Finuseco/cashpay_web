@@ -515,7 +515,7 @@ export async function getUssdCardPurchaseOptions(currency:string,cardType:'virtu
     : (brand==='visa'?['productTokenVisaPhysical','productTokenPhysicalVisa']:['productTokenMastercardPhysical','productTokenPhysicalMastercard']);
   const fallback=cardType==='virtuelle'?cfg.productTokenVirtual:cfg.productTokenPhysical;
   const exempt=payerId!==undefined&&await enterpriseFeeWaived(db,payerId,feeCode);
-  return ['visa','mastercard'].map(brand=>({brand,cardType,currency:ccy,fee,feeCode,configured:(fee>0||exempt)&&!!(keys(brand).map((k:string)=>cfg[k]).find(Boolean)||fallback)}));
+  return ['visa','mastercard'].map(brand=>({brand,cardType,currency:ccy,fee,feeCode,configured:(fee>0||exempt)}));
 }
 
 export async function executeUssdCardPurchase(user:User,cardType:'virtuelle'|'physique',brand:'visa'|'mastercard',currency:string,pin:string){

@@ -1,7 +1,7 @@
 'use server';
 
 import { cardErrorMessage } from '@/lib/card-errors';
-import { ensureCardMirrorSchema, enqueueCardMirror } from '@/lib/card-mirror';
+import { ensureCardMirrorSchema, enqueueCardMirror, activateCardIfIssued } from '@/lib/card-mirror';
 import { getProfileCompleteness } from '@/lib/profile-completeness';
 import type { User, Card, SavedCard } from '@/lib/types';
 import { db } from '../db';
@@ -10,7 +10,9 @@ import { createTransaction } from './transaction.actions';
 import {
     issueFYATUCard,
     resolveFYATUBin,
-    createOrUpdateFYATUUser,
+    createFYATUCardholder,
+    waitFYATUKyc,
+    submitFYATUCardholderKyc,
     transitionCardState,
     getSensitiveCardData,
     setCardPin as setFYATUPin,
@@ -21,6 +23,7 @@ import {
     getCardTransactions
 } from '@/services/fyatu';
 import { calculateTransactionFee } from './wallet.actions';
+import { buildCardholderInput, getStoredCardholder, storeCardholder, CardholderProfileError } from '../card-kyc';
 import { formatUser } from '../utils';
 import config from '@/config';
 import crypto from 'crypto';
@@ -87,16 +90,28 @@ export async function purchaseCard(args: {
         // IMPORTANT : ne jamais débiter avant que FYATU ait confirmé l'émission/attribution.
         // Le débit des frais est exécuté uniquement après une émission réussie.
 
+        // 1) Titulaire Fyatu (un seul par personne) + vérification d'identité.
         const userToken = `user_cp_${user.id}`;
-        const cardholder = await createOrUpdateFYATUUser({ token: userToken, user });
-        const cardholderId = cardholder?.id;
-        if (!cardholderId) throw new Error('Impossible de préparer votre profil carte pour le moment. Veuillez réessayer.');
-        if (String(cardholder.kycStatus || '').toUpperCase() !== 'ACCEPTED' && String(cardholder.kycStatus || '').toUpperCase() !== 'VERIFIED') {
-            throw new Error('Votre profil doit être vérifié avant l’émission de la carte. Veuillez compléter vos informations d’identité.');
-        }
+        let cardholderId = await getStoredCardholder(Number(user.id));
+        let input: Awaited<ReturnType<typeof buildCardholderInput>>;
+        try { input = await buildCardholderInput(Number(user.id)); }
+        catch (e: any) { throw new Error(e instanceof CardholderProfileError ? e.message : 'Votre profil doit être complété avant l’émission de la carte.'); }
 
-        // Amorce technique (minimum du fournisseur) : avance du float entreprise, jamais du portefeuille client.
-        // Le miroir la reprend aussitôt : la carte affiche toujours le solde du portefeuille (0 s'il est vide).
+        if (!cardholderId) {
+            const created = await createFYATUCardholder(input, `chl_${userToken}`);
+            cardholderId = created?.id || null;
+            if (!cardholderId) throw new Error('Impossible de préparer votre profil carte pour le moment. Veuillez réessayer.');
+            await storeCardholder(Number(user.id), cardholderId);
+        }
+        let holder = await waitFYATUKyc(cardholderId);
+        let kyc = String(holder?.kycStatus || '').toUpperCase();
+        if (kyc === 'REJECTED' || kyc === 'UNSUBMITTED') {
+            try { await submitFYATUCardholderKyc(cardholderId, input.kycDocument); holder = await waitFYATUKyc(cardholderId); kyc = String(holder?.kycStatus || '').toUpperCase(); } catch (e) { console.error('[Carte] renvoi KYC', (e as any)?.message); }
+        }
+        if (kyc === 'REJECTED') throw new Error('Votre identité n’a pas pu être validée. Vérifiez votre pièce d’identité et votre photo dans votre profil, puis réessayez.');
+        if (kyc !== 'APPROVED') throw new Error('La vérification de votre identité est en cours. Réessayez dans quelques instants.');
+
+        // 2) Carte : amorce technique du minimum du fournisseur (float entreprise), reprise ensuite par le miroir.
         const initialAmount = Math.max(5, Number(config.fyatu.creationFloat) || 5);
 
         const fyatuCard = await issueFYATUCard({
@@ -105,7 +120,7 @@ export async function purchaseCard(args: {
             cardProductToken: productToken,
             amount: initialAmount,
             name: `${user.first_name || ''} ${user.last_name || ''}`.trim()
-        }, crypto.randomUUID());
+        }, `card_${user.id}_${crypto.randomUUID()}`);
 
         const providerBrand = String(fyatuCard.brand || brand).toLowerCase();
         if (providerBrand !== brand.toLowerCase()) {
@@ -157,6 +172,14 @@ export async function purchaseCard(args: {
 
         await connection.query('COMMIT');
         enqueueCardMirror(Number(user.id), normalizedCurrency).catch(() => {});
+        // Émission différée (CREATING) : on vérifie quelques secondes ; sinon le webhook ou le contrôle périodique prendra le relais.
+        try {
+            const { rows: nc } = await db.query('SELECT id FROM cards WHERE user_id=$1 AND card_provider_id=$2', [user.id, fyatuCard.id]);
+            for (let i = 0; i < 4 && nc[0]; i++) {
+                if (await activateCardIfIssued(Number(nc[0].id))) break;
+                await new Promise(r => setTimeout(r, 2000));
+            }
+        } catch {}
         return { success: true };
     } catch (error: any) {
         await connection.query('ROLLBACK');
@@ -406,28 +429,13 @@ export async function revealCardDetails(cardId: string, userId: number): Promise
     error?: string;
 }> {
     try {
-        const { rows } = await db.query(
-            `SELECT number, last4, exp_month, exp_year, cvv_encrypted
-             FROM cards
-             WHERE id = $1 AND user_id = $2
-             LIMIT 1`,
-            [cardId, userId]
-        );
+        const { rows } = await db.query('SELECT card_provider_id, status FROM cards WHERE id = $1 AND user_id = $2 LIMIT 1', [cardId, userId]);
         if (rows.length === 0) return { success: false, error: 'Carte non trouvée.' };
-
-        const row = rows[0];
-        const number = String(row.number || '').trim();
-        const cvv = String(row.cvv_encrypted || '').trim();
-        const expiry = row.exp_month && row.exp_year
-            ? `${String(row.exp_month).padStart(2, '0')}/${String(row.exp_year)}`
-            : '';
-
-        return {
-            success: true,
-            number: number || undefined,
-            cvv: cvv || undefined,
-            expiry: expiry || undefined
-        };
+        if (!rows[0].card_provider_id) return { success: false, error: 'Détails indisponibles pour cette carte.' };
+        // Numéro complet et CVV lus à la demande chez l'émetteur : jamais stockés chez nous.
+        const d = await getSensitiveCardData(String(rows[0].card_provider_id));
+        if (!d.number) return { success: false, error: 'Les détails de la carte ne sont pas encore disponibles. Réessayez dans un instant.' };
+        return { success: true, number: d.number, cvv: d.cvv || undefined, expiry: d.expiry || undefined };
     } catch (error: any) {
         return { success: false, error: cardErrorMessage(error, 'Impossible de récupérer les détails de la carte.') };
     }

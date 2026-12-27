@@ -580,7 +580,7 @@ export async function verifyUserPin(userId: number, pin: string): Promise<{ succ
             return { success: false, error: 'Aucun PIN n\'est configuré pour ce compte.' };
         }
 
-        const isHashed = user.pin_hash.startsWith('$2a$') || user.pin_hash.startsWith('$2b$');
+        const isHashed = /^\$2[abxy]\$/.test(String(user.pin_hash));
 
         let isMatch = false;
         if (isHashed) {

@@ -1,7 +1,8 @@
 import config from '@/config';
 import crypto from 'crypto';
 
-const { baseUrl, appId, secretKey } = config.fyatu;
+/** Fyatu CaaS v3.20 : clé API envoyée directement en « Bearer » (aucun jeton à demander). */
+const { baseUrl, apiKey } = config.fyatu;
 
 export class FYATUError extends Error {
     errorCode: string;
@@ -14,59 +15,31 @@ export class FYATUError extends Error {
     }
 }
 
-let cachedAccessToken: string | null = null;
-let cachedTokenExpiresAt = 0;
-
 function unwrap<T = any>(payload: any): T {
     return payload?.data ?? payload;
 }
 
 function providerError(data: any, status: number): FYATUError {
-    const details = Array.isArray(data?.error?.details)
-        ? ` ${data.error.details.map((d: any) => `${d.field || 'field'}: ${d.message || 'invalid'}`).join('; ')}`
-        : '';
+    const fields = data?.error?.fields;
+    const details = Array.isArray(fields)
+        ? ` ${fields.map((d: any) => `${d.field || 'field'}: ${d.message || 'invalid'}`).join('; ')}`
+        : (fields && typeof fields === 'object' ? ` ${Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join('; ')}` : '');
     return new FYATUError(
-        `${data?.message || data?.error?.message || data?.error || 'Erreur API FYATU.'}${details}`,
-        data?.error?.code || data?.code || data?.error_code || 'FYATU_API_ERROR',
+        `${data?.error?.detail || data?.message || data?.error?.message || (typeof data?.error === 'string' ? data.error : '') || 'Erreur API FYATU.'}${details}`,
+        data?.error?.code || data?.code || 'FYATU_API_ERROR',
         status
     );
-}
-
-async function getFYATUToken(): Promise<string> {
-    if (!appId || !secretKey) {
-        throw new FYATUError('Configuration FYATU manquante : FYATU_APP_ID et FYATU_SECRET_KEY sont requis.', 'FYATU_AUTH_CONFIG', 500);
-    }
-
-    const now = Date.now();
-    if (cachedAccessToken && cachedTokenExpiresAt > now + 60_000) return cachedAccessToken;
-
-    const response = await fetch(`${baseUrl}/auth/token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ appId, secretKey, grantType: 'client_credentials' }),
-        cache: 'no-store'
-    });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw providerError(data, response.status);
-
-    const tokenData = unwrap<any>(data);
-    const token = tokenData?.accessToken || tokenData?.access_token || tokenData?.token;
-    if (!token) throw new FYATUError('JWT FYATU manquant dans la réponse /auth/token.', 'FYATU_TOKEN_MISSING', 502);
-
-    cachedAccessToken = token;
-    const expiresIn = Number(tokenData?.expiresIn || tokenData?.expires_in || 86400);
-    cachedTokenExpiresAt = now + expiresIn * 1000;
-    return token;
 }
 
 async function fyatuRequest(
     endpoint: string,
     method = 'GET',
     body?: any,
-    options: { queryParams?: Record<string, any>; idempotencyKey?: string; ipAddress?: string } = {}
+    options: { queryParams?: Record<string, any>; idempotencyKey?: string } = {}
 ): Promise<any> {
-    const token = await getFYATUToken();
+    if (!apiKey) {
+        throw new FYATUError('Configuration FYATU manquante : clé API absente (FYATU_API_KEY).', 'FYATU_AUTH_CONFIG', 500);
+    }
     let url = `${baseUrl}${endpoint}`;
 
     if (options.queryParams) {
@@ -79,12 +52,11 @@ async function fyatuRequest(
     }
 
     const headers: Record<string, string> = {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${apiKey}`,
         Accept: 'application/json'
     };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-    if (options.ipAddress) headers['X-Forwarded-For'] = options.ipAddress;
+    if (options.idempotencyKey) headers['Idempotency-Key'] = String(options.idempotencyKey).slice(0, 255);
 
     let response: Response;
     try {
@@ -100,7 +72,10 @@ async function fyatuRequest(
 
     if (response.status === 204) return { success: true };
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw providerError(data, response.status);
+    if (!response.ok) {
+        console.error(`[Carte] FYATU ${method} ${endpoint} -> ${response.status} ${data?.error?.code || ''} ${data?.error?.detail || data?.message || ''}`);
+        throw providerError(data, response.status);
+    }
     return data;
 }
 
@@ -143,75 +118,90 @@ function firstDefined(obj: any, keys: string[]): any {
     return undefined;
 }
 
-/** Crée ou retrouve le cardholder FYATU correspondant à l'utilisateur CashPay. */
-export async function createOrUpdateFYATUUser(userData: any) {
-    const externalId = String(userData.externalId || userData.token || '');
-    if (!externalId) throw new FYATUError('Identifiant externe CashPay manquant.', 'FYATU_CARDHOLDER_EXTERNAL_ID', 400);
-
-    const user = userData.user || userData;
-    const firstName = String(firstDefined(user, ['firstName', 'first_name']) || '').trim();
-    const lastName = String(firstDefined(user, ['lastName', 'last_name']) || '').trim();
-    const email = String(firstDefined(user, ['email']) || '').trim();
-    const phone = String(firstDefined(user, ['phone', 'phone_number', 'mobile']) || '').trim();
-    const dateOfBirth = firstDefined(user, ['dateOfBirth', 'date_of_birth', 'birth_date']);
-    const genderRaw = String(firstDefined(user, ['gender', 'sex']) || '').toUpperCase();
-    const gender = genderRaw === 'MALE' || genderRaw === 'FEMALE' ? genderRaw : undefined;
-    const country = String(firstDefined(user, ['countryCode', 'country_code', 'country']) || '').toUpperCase();
-    const address = String(firstDefined(user, ['address', 'address_line1', 'street']) || '').trim();
-    const city = String(firstDefined(user, ['city']) || '').trim();
-    const state = String(firstDefined(user, ['state', 'province']) || '').trim();
-    const zipCode = String(firstDefined(user, ['zipCode', 'zip_code', 'postal_code']) || '').trim();
-
-    const missing = [
-        ['firstName', firstName], ['lastName', lastName], ['email', email], ['phone', phone],
-        ['dateOfBirth', dateOfBirth], ['gender', gender], ['country', country],
-        ['address', address], ['city', city], ['state', state], ['zipCode', zipCode]
-    ].filter(([, value]) => value === undefined || value === '').map(([key]) => key);
-
-    if (missing.length) {
-        throw new FYATUError(`Profil utilisateur incomplet pour FYATU : ${missing.join(', ')}.`, 'FYATU_CARDHOLDER_PROFILE_INCOMPLETE', 400);
-    }
-
-    const payload: any = {
-        externalId,
-        firstName,
-        lastName,
-        email,
-        phone,
-        dateOfBirth: String(dateOfBirth),
-        gender,
-        address,
-        city,
-        state,
-        country,
-        zipCode
+/** Données d'identité envoyées à Fyatu (déjà préparées par card.actions : codes pays ISO, pièce et URL publiques). */
+export interface FyatuCardholderInput {
+    externalId: string;
+    firstName: string;
+    lastName: string;
+    middleName?: string;
+    email: string;
+    phone?: string;
+    dateOfBirth: string;           // YYYY-MM-DD
+    nationality: string;           // ISO 3166-1 alpha-2
+    gender?: 'MALE' | 'FEMALE';
+    address: { address: string; city: string; country: string; state?: string; postalCode?: string };
+    kycDocument?: {
+        documentType: 'PASSPORT' | 'NATIONAL_ID' | 'DRIVERS_LICENSE' | 'RESIDENCE_PERMIT';
+        documentNumber: string; issuingCountry: string; issuingDate?: string; expiryDate?: string;
+        frontUrl?: string; backUrl?: string; selfieUrl?: string;
     };
+}
 
-    if (userData.kyc) payload.kyc = userData.kyc;
+function cleanObject<T extends Record<string, any>>(o: T): T {
+    return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '')) as T;
+}
 
-    try {
-        return unwrap(await fyatuRequest('/cardholders', 'POST', payload));
-    } catch (e: any) {
-        if (e?.status !== 409) throw e;
-        const listed = unwrap<any>(await fyatuRequest('/cardholders', 'GET', undefined, { queryParams: { search: email, page: 1, limit: 100 } }));
-        const cardholders = listed?.cardholders || [];
-        const existing = cardholders.find((c: any) => String(c.email || '').toLowerCase() === email.toLowerCase());
-        if (!existing?.id) throw e;
-        const updatePayload: any = {
-            firstName,
-            lastName,
-            phone,
-            dateOfBirth: String(dateOfBirth),
-            gender,
-            address,
-            city,
-            state,
-            country,
-            zipCode,
-            externalId
-        };
-        return unwrap(await fyatuRequest(`/cardholders/${existing.id}`, 'PATCH', updatePayload));
+function normalizeCardholder(c: any) {
+    if (!c) return c;
+    return { ...c, id: c.cardholderId || c.id };
+}
+
+/** Cherche un titulaire existant (même e-mail ou même externalId) quand Fyatu répond « e-mail déjà utilisé ». */
+async function findCardholder(email: string, externalId: string) {
+    for (let offset = 0; offset < 500; offset += 100) {
+        const listed = await fyatuRequest('/cardholders', 'GET', undefined, { queryParams: { limit: 100, offset } });
+        const rows: any[] = Array.isArray(listed?.data) ? listed.data : (listed?.data?.cardholders || []);
+        const hit = rows.find((c: any) => String(c.externalId || '') === externalId || String(c.email || '').toLowerCase() === email.toLowerCase());
+        if (hit) return normalizeCardholder(hit);
+        if (!listed?.pagination?.hasMore) break;
     }
+    return null;
+}
+
+/** Crée le titulaire Fyatu (ou retrouve le sien). Fyatu lance la vérification d'identité (KYC) à la création. */
+export async function createFYATUCardholder(input: FyatuCardholderInput, idempotencyKey?: string) {
+    const payload = cleanObject({
+        externalId: input.externalId,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        middleName: input.middleName ? input.middleName.slice(0, 15) : undefined,
+        email: input.email,
+        phone: input.phone,
+        dateOfBirth: input.dateOfBirth,
+        nationality: input.nationality,
+        gender: input.gender,
+        address: cleanObject(input.address),
+        kycDocument: input.kycDocument ? cleanObject(input.kycDocument) : undefined,
+    });
+    try {
+        return normalizeCardholder(unwrap(await fyatuRequest('/cardholders', 'POST', payload, { idempotencyKey })));
+    } catch (e: any) {
+        if (e?.errorCode !== 'CARDHOLDER_EMAIL_EXISTS') throw e;
+        const existing = await findCardholder(input.email, input.externalId);
+        if (!existing?.id) throw e;
+        return existing;
+    }
+}
+
+/** Renvoie la pièce d'identité à Fyatu (nouvelle tentative de vérification). */
+export async function submitFYATUCardholderKyc(cardholderId: string, kycDocument?: FyatuCardholderInput['kycDocument']) {
+    return normalizeCardholder(unwrap(await fyatuRequest(`/cardholders/${cardholderId}/kyc`, 'POST',
+        kycDocument ? { kycDocument: cleanObject({ documentType: kycDocument.documentType, documentNumber: kycDocument.documentNumber, issuingCountry: kycDocument.issuingCountry }) } : undefined)));
+}
+
+export async function getFYATUCardholder(cardholderId: string) {
+    return normalizeCardholder(unwrap(await fyatuRequest(`/cardholders/${cardholderId}`)));
+}
+
+/** Attend (quelques secondes) que la vérification d'identité sortisse de l'état « en cours ». */
+export async function waitFYATUKyc(cardholderId: string, maxMs = 12_000) {
+    const started = Date.now();
+    let ch = await getFYATUCardholder(cardholderId);
+    while (['PENDING', 'UNSUBMITTED'].includes(String(ch?.kycStatus || '').toUpperCase()) && Date.now() - started < maxMs) {
+        await new Promise(r => setTimeout(r, 1500));
+        ch = await getFYATUCardholder(cardholderId);
+    }
+    return ch;
 }
 
 export async function transitionUserState(userToken: string, state: 'ACTIVE' | 'SUSPENDED' | 'CLOSED', reason = 'Status updated by CashPay Admin', reasonCode = '00') {
@@ -220,12 +210,13 @@ export async function transitionUserState(userToken: string, state: 'ACTIVE' | '
 }
 
 export async function getFYATUUser(userToken: string) {
-    return fyatuRequest(`/cardholders/${userToken}`).then(unwrap);
+    return getFYATUCardholder(userToken);
 }
 
 /**
- * Signature conservée pour card.actions.ts. Le token de produit devient productId FYATU.
- * amount doit respecter le minimum FYATU (5 USD/EUR).
+ * Émet une carte virtuelle (POST /cards). `cardProductToken` = binId Fyatu.
+ * `amount` = ouverture de la carte en dollars (amorce technique, reprise ensuite par le miroir).
+ * L'émission peut être asynchrone : statut CREATING puis ACTIVE (webhook CARD_ISSUED).
  */
 export async function issueFYATUCard(args: {
     userToken: string;
@@ -234,17 +225,18 @@ export async function issueFYATUCard(args: {
     amount?: number;
     name?: string;
 }, idempotencyKey?: string) {
-    const cardholderId = args.cardholderId || (args.userToken.startsWith('ch_') ? args.userToken : undefined);
+    const cardholderId = args.cardholderId;
     if (!cardholderId) throw new FYATUError('cardholderId FYATU requis pour créer la carte.', 'FYATU_CARDHOLDER_ID_MISSING', 400);
-    const amount = Number(args.amount ?? process.env.FYATU_CARD_INITIAL_AMOUNT ?? 5);
-    if (!Number.isFinite(amount) || amount < 5) throw new FYATUError('Le financement initial FYATU doit être au minimum de 5 USD/EUR.', 'FYATU_CARD_AMOUNT_MINIMUM', 400);
+    const amount = Number(args.amount ?? config.fyatu.creationFloat ?? 5);
+    if (!Number.isFinite(amount) || amount <= 0) throw new FYATUError('Montant d\'ouverture invalide.', 'FYATU_CARD_AMOUNT_INVALID', 400);
 
-    return unwrap(await fyatuRequest('/cards', 'POST', {
+    const card = unwrap<any>(await fyatuRequest('/cards', 'POST', {
         cardholderId,
+        binId: args.cardProductToken,
         amount,
-        ...(args.name ? { name: args.name } : {}),
-        productId: args.cardProductToken
+        ...(args.name ? { customName: args.name.slice(0, 26) } : {})
     }, { idempotencyKey }));
+    return { ...card, brand: card?.cardBrand || card?.brand, expiryDate: card?.expirationDate || card?.expiryDate };
 }
 
 /** FYATU v3 public ne documente pas la création directe d'une carte physique. */
@@ -264,12 +256,14 @@ export async function updateFYATUCard(cardToken: string, data: any) {
 export async function transitionCardState(cardToken: string, state: 'ACTIVE' | 'SUSPENDED' | 'TERMINATED', reason = 'User requested', reasonCode = '00') {
     if (state === 'ACTIVE') return unwrap(await fyatuRequest(`/cards/${cardToken}/unfreeze`, 'POST'));
     if (state === 'SUSPENDED') return unwrap(await fyatuRequest(`/cards/${cardToken}/freeze`, 'POST'));
-    if (state === 'TERMINATED') return unwrap(await fyatuRequest(`/cards/${cardToken}`, 'DELETE'));
+    if (state === 'TERMINATED') return unwrap(await fyatuRequest(`/cards/${cardToken}/terminate`, 'POST', { confirm: 'TERMINATE_CARD' }));
     throw new FYATUError(`État de carte non supporté : ${state}.`, 'FYATU_CARD_STATE_INVALID', 400);
 }
 
+/** v3.20 : GET /cards/{id} renvoie directement le numéro complet (pan) et le CVV. Jamais stockés chez nous. */
 export async function getSensitiveCardData(cardToken: string) {
-    return getFYATUCard(cardToken);
+    const c = await getFYATUCard(cardToken);
+    return { number: c?.pan ? String(c.pan) : '', cvv: c?.cvv ? String(c.cvv) : '', expiry: c?.expirationDate ? String(c.expirationDate) : '', status: c?.status };
 }
 
 /** FYATU v3 ne documente actuellement aucun endpoint public de définition du PIN. */
@@ -309,7 +303,7 @@ export async function getCardActivityNetworkDetails(): Promise<never> {
 }
 
 export async function getProgramFundingBalances() {
-    return unwrap(await fyatuRequest('/wallet'));
+    return unwrap(await fyatuRequest('/account/balance'));
 }
 
 export function formatJitResponse(jitToken: string, approve: boolean, amount: number, memo?: string) {
@@ -330,12 +324,12 @@ export function formatJitResponse(jitToken: string, approve: boolean, amount: nu
  * `reference` sert de clé d'idempotence : la même référence ne peut jamais financer deux fois.
  */
 export async function fundFYATUCard(cardId: string, amount: number, reference: string) {
-    return unwrap(await fyatuRequest(`/cards/${cardId}/fund`, 'POST', { amount, reference }));
+    return unwrap(await fyatuRequest(`/cards/${cardId}/fund`, 'POST', { amount, reference }, { idempotencyKey: reference }));
 }
 
 /** Miroir : retire de l'argent de la carte vers le float FYATU. */
 export async function unloadFYATUCard(cardId: string, amount: number, reference: string) {
-    return unwrap(await fyatuRequest(`/cards/${cardId}/unload`, 'POST', { amount, reference }));
+    return unwrap(await fyatuRequest(`/cards/${cardId}/unload`, 'POST', { amount, reference }, { idempotencyKey: reference }));
 }
 
 /** Plafonds de dépense de la carte (montants en unités entières de devise). Certains BIN ne les gèrent pas (CARD_LIMITS_UNSUPPORTED). */

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { verifyFyatuWebhook } from '@/services/fyatu';
+import config from '@/config';
 import { handleFyatuEvent, startCardMirrorWorker } from '@/lib/card-mirror';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest) {
     try {
         startCardMirrorWorker();
         // Sandbox et production partagent la même URL : on ignore un événement d'un autre environnement.
-        const env = String(process.env.FYATU_ENVIRONMENT || '').toUpperCase();
+        const env = config.fyatu.environment;
         if (env && body?.environment && String(body.environment).toUpperCase() !== env) return NextResponse.json({ received: true, ignored: 'environment' });
         const result = await handleFyatuEvent(body);
         return NextResponse.json({ received: true, ...result });
