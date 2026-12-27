@@ -44,7 +44,7 @@ export async function GET() {
       referral: {
         code: user.id_wallet,
         link: user.id_wallet
-          ? `https://cashpay-all.com/referral/${user.id_wallet}`
+          ? `https://app.cashpay-all.com/referral/${user.id_wallet}`
           : null,
       },
       stats: {
