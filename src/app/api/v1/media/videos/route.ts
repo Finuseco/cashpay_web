@@ -402,6 +402,7 @@ export async function GET(request: NextRequest) {
         m.thumbnail_url,
         COALESCE(publisher_user.full_name, publisher_entity.entity_name) AS publisher_name,
         COALESCE(publisher_user.profile_photo, publisher_entity.profile_photo) AS publisher_avatar,
+        publisher_user.id_wallet AS publisher_wallet,
         CASE WHEN $3::integer IS NULL OR m.owner_type <> 'user' THEN FALSE ELSE EXISTS(SELECT 1 FROM user_followers uf WHERE uf.follower_user_id = $3 AND uf.followed_user_id = m.owner_id) END AS is_following,
 
         COALESCE(
@@ -472,6 +473,7 @@ export async function GET(request: NextRequest) {
         type: row.owner_type,
         id: row.owner_id,
         name: row.publisher_name,
+        walletId: row.publisher_wallet || null,
         avatarUrl: typeof row.publisher_avatar === "string" && row.publisher_avatar.startsWith("/") ? `${BASE_URL}${row.publisher_avatar}` : row.publisher_avatar
       },
       follow: { isFollowing: Boolean(row.is_following) },
