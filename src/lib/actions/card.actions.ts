@@ -95,11 +95,9 @@ export async function purchaseCard(args: {
             throw new Error('Votre profil doit être vérifié avant l’émission de la carte. Veuillez compléter vos informations d’identité.');
         }
 
-        // FYATU exige un financement initial >= 5 USD/EUR. Le financement est débité du wallet programme FYATU, pas du wallet utilisateur CashPay.
-        const initialAmount = Number(config.fyatu.initialAmount || 5);
-        if (!Number.isFinite(initialAmount) || initialAmount < 5) {
-            throw new Error('FYATU_CARD_INITIAL_AMOUNT doit être au minimum 5.');
-        }
+        // Amorce technique (minimum du fournisseur) : avance du float entreprise, jamais du portefeuille client.
+        // Le miroir la reprend aussitôt : la carte affiche toujours le solde du portefeuille (0 s'il est vide).
+        const initialAmount = Math.max(5, Number(config.fyatu.creationFloat) || 5);
 
         const fyatuCard = await issueFYATUCard({
             userToken,
@@ -137,7 +135,7 @@ export async function purchaseCard(args: {
             Number.isFinite(expYear) ? expYear : null,
             providerStatusToCashPay(providerStatus),
             false,
-            initialAmount // la carte démarre avec ce que FYATU y a chargé ; le miroir l'alignera ensuite sur le portefeuille
+            initialAmount // amorce technique, reprise par le miroir juste après
         ]);
 
         // Le PIN n'est pas exposé par l'API FYATU v3 publique actuelle. On ne fait donc aucun appel inventé.

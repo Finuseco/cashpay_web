@@ -31,8 +31,11 @@ const config = {
       VISA:       { USD: process.env.FYATU_BIN_VISA_USD       || '', EUR: process.env.FYATU_BIN_VISA_EUR       || '' },
       MASTERCARD: { USD: process.env.FYATU_BIN_MASTERCARD_USD || '', EUR: process.env.FYATU_BIN_MASTERCARD_EUR || '' },
     } as Record<string, Record<string, string>>,
-    // Financement initial envoyé à la création (minimum Fyatu : 5).
-    initialAmount: Number(process.env.FYATU_CARD_INITIAL_AMOUNT || 5),
+    // Amorce technique imposée par le fournisseur : une carte ne peut pas être créée à 0.
+    // Ce n'est NI un bonus NI un solde client : l'avance vient du float de l'entreprise,
+    // n'est jamais affichée, et est reprise aussitôt par le miroir (la carte retombe à ce que
+    // le portefeuille contient réellement, 0 si le portefeuille est vide).
+    creationFloat: 5,
     // Miroir portefeuille <-> carte.
     mirror: {
       cap: Number(process.env.CARD_MIRROR_CAP || 500),        // plafond par carte (devise de la carte)
