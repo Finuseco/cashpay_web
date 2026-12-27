@@ -196,50 +196,36 @@ export async function updateSpendingSource(cardId: string, userId: number, type:
     }
 }
 
-export async function linkCpkToCard(cardId: string, userId: number, cpkSignature: string, cpkPin: string): Promise<{ success: boolean; error?: string }> {
-    const connection = await db.getConnection();
+/**
+ * Clé USB (CPK) liée à la carte : la valeur de la clé est versée sur le portefeuille CashPay de l'utilisateur
+ * (une seule source de financement), puis le miroir charge automatiquement la carte. Aucune seconde balance.
+ */
+export async function linkCpkToCard(cardId: string, userId: number, cpkSignature: string, cpkPin: string): Promise<{ success: boolean; error?: string; amount?: number; currency?: string }> {
     try {
-        await connection.query('BEGIN');
+        const { rows: cardRows } = await db.query('SELECT currency FROM cards WHERE id = $1 AND user_id = $2', [cardId, userId]);
+        if (cardRows.length === 0) return { success: false, error: 'Carte introuvable.' };
 
-        const { rows: cardRows } = await connection.query(
-            'SELECT currency FROM cards WHERE id = $1 AND user_id = $2 FOR UPDATE',
-            [cardId, userId]
-        );
-        if (cardRows.length === 0) throw new Error('Carte introuvable.');
-
-        const { rows: keyRows } = await connection.query(
-            `SELECT hk.*, u.full_name as owner_name, u.id_wallet as owner_wallet
-             FROM hardware_keys hk
-             JOIN users u ON hk.owner_user_id = u.id
-             WHERE hk.hsm_signature = $1
-               AND hk.status NOT IN ('claimed', 'cancelled', 'expired')
-             FOR UPDATE`,
-            [cpkSignature]
-        );
-        if (keyRows.length === 0) throw new Error('Certificat CPK introuvable ou déjà utilisé.');
-
+        const { rows: keyRows } = await db.query(
+            `SELECT currency, pin_hash, security_level FROM hardware_keys
+             WHERE hsm_signature = $1 AND status NOT IN ('claimed', 'cancelled', 'expired')`, [cpkSignature]);
+        if (keyRows.length === 0) return { success: false, error: 'Certificat CPK introuvable ou déjà utilisé.' };
         const key = keyRows[0];
-
         if (String(cardRows[0].currency).toUpperCase() !== String(key.currency).toUpperCase()) {
-            throw new Error('Incohérence de devise.');
+            return { success: false, error: 'La devise de la clé ne correspond pas à celle de la carte.' };
+        }
+        if (key.pin_hash && !(await bcrypt.compare(cpkPin || '', key.pin_hash))) {
+            return { success: false, error: 'Code PIN du certificat CPK incorrect.' };
         }
 
-        if (key.pin_hash && !(await bcrypt.compare(cpkPin, key.pin_hash))) {
-            throw new Error('Code PIN du certificat CPK incorrect.');
-        }
+        const { recoverSignedBalance } = await import('@/lib/actions/security.actions');
+        const r = await recoverSignedBalance({ signature: cpkSignature, keyPin: cpkPin || undefined });
+        if (!r.success) return { success: false, error: r.error || 'Impossible de verser la clé sur votre portefeuille.' };
 
-        await connection.query(
-            'UPDATE hardware_keys SET linked_card_id = $1, owner_user_id = $2 WHERE hsm_signature = $3',
-            [cardId, userId, cpkSignature]
-        );
-
-        await connection.query('COMMIT');
-        return { success: true };
+        await db.query('UPDATE hardware_keys SET linked_card_id = $1 WHERE hsm_signature = $2', [cardId, cpkSignature]).catch(() => {});
+        await enqueueCardMirror(userId, String(cardRows[0].currency)).catch(() => {});
+        return { success: true, amount: r.amount, currency: r.currency };
     } catch (error: any) {
-        await connection.query('ROLLBACK');
         return { success: false, error: error.message };
-    } finally {
-        connection.release();
     }
 }
 

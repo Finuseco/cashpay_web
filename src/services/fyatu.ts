@@ -104,21 +104,38 @@ async function fyatuRequest(
     return data;
 }
 
-/** FYATU v3 signe le champ data en HMAC-SHA256 hexadécimal. */
+/**
+ * Signature des webhooks FYATU (v3.20) : en-tête `X-Fyatu-Signature: t=<secondes>,v1=<hex>`.
+ * HMAC-SHA256 de `<t>.<corps brut>` ; la clé est hex(SHA-256(secret whsec_...)). Tolérance : 5 minutes.
+ */
+export function verifyFyatuWebhook(rawBody: string, signatureHeader: string, rawSecret: string, toleranceSeconds = 300): boolean {
+    try {
+        if (!rawBody || !signatureHeader || !rawSecret) return false;
+        const parts = Object.fromEntries(signatureHeader.split(',').map(x => { const i = x.indexOf('='); return [x.slice(0, i).trim(), x.slice(i + 1).trim()]; }));
+        if (!parts.t || !parts.v1) return false;
+        if (Math.abs(Date.now() / 1000 - Number(parts.t)) > toleranceSeconds) return false;
+        const key = crypto.createHash('sha256').update(rawSecret.trim(), 'utf8').digest('hex');
+        const expected = crypto.createHmac('sha256', key).update(`${parts.t}.${rawBody}`, 'utf8').digest('hex');
+        const a = Buffer.from(parts.v1, 'hex');
+        const b = Buffer.from(expected, 'hex');
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch {
+        return false;
+    }
+}
+
+/** Ancienne signature (champ data signé). Conservée pour compatibilité ; le webhook utilise verifyFyatuWebhook. */
 export async function validateWebhookSignature(payload: string, signature: string, webhookSecret?: string): Promise<boolean> {
     if (!webhookSecret || !signature) return false;
     try {
         let message = payload;
         const parsed = JSON.parse(payload);
         if (parsed && parsed.data !== undefined) message = JSON.stringify(parsed.data);
-
         const expected = crypto.createHmac('sha256', webhookSecret).update(message, 'utf8').digest('hex');
         const received = Buffer.from(signature.trim(), 'hex');
         const expectedBuffer = Buffer.from(expected, 'hex');
         return received.length === expectedBuffer.length && crypto.timingSafeEqual(received, expectedBuffer);
-    } catch {
-        return false;
-    }
+    } catch { return false; }
 }
 
 function firstDefined(obj: any, keys: string[]): any {
@@ -319,4 +336,13 @@ export async function fundFYATUCard(cardId: string, amount: number, reference: s
 /** Miroir : retire de l'argent de la carte vers le float FYATU. */
 export async function unloadFYATUCard(cardId: string, amount: number, reference: string) {
     return unwrap(await fyatuRequest(`/cards/${cardId}/unload`, 'POST', { amount, reference }));
+}
+
+/** Plafonds de dépense de la carte (montants en unités entières de devise). Certains BIN ne les gèrent pas (CARD_LIMITS_UNSUPPORTED). */
+export async function setFYATUCardLimits(cardId: string, limits: { daily?: number; monthly?: number; perTransaction?: number }) {
+    return unwrap(await fyatuRequest(`/cards/${cardId}/limits`, 'POST', limits));
+}
+
+export async function freezeFYATUCard(cardId: string) {
+    return unwrap(await fyatuRequest(`/cards/${cardId}/freeze`, 'POST'));
 }
