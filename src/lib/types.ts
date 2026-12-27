@@ -385,6 +385,8 @@ export interface Notification {
   description: string;
   timestamp: string;
   read: boolean;
+  avatar?: string | null;
+  actorName?: string | null;
   type?: 'new_message' | 'missed_audio_call' | 'missed_video_call' | 'meeting_invite' | 'general' | 'game_invite' | 'pos_sale' | 'new_follower' | string;
   link?: string | null;
 }

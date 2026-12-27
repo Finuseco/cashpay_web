@@ -6,10 +6,22 @@ import type { Notification } from '@/lib/types';
 import { db } from '../db';
 import { handleDbError } from './helpers';
 
+let actorColumnReady = false;
+async function ensureActorColumn() {
+    if (actorColumnReady) return;
+    try { await db.query('ALTER TABLE notifications ADD COLUMN IF NOT EXISTS actor_id BIGINT'); actorColumnReady = true; } catch { /* sans colonne : pas d'avatar, rien d'autre ne change */ }
+}
+
 export async function getNotifications(userId: number, limit: number = 20): Promise<Notification[]> {
     try {
-        const { rows } = await db.query('SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2', [userId, limit]);
+        await ensureActorColumn();
+        const { rows } = await db.query(
+            `SELECT n.*, a.profile_photo AS actor_avatar, a.full_name AS actor_name
+               FROM notifications n LEFT JOIN users a ON a.id = n.actor_id
+              WHERE n.user_id = $1 ORDER BY n.created_at DESC LIMIT $2`, [userId, limit]);
         return rows.map(row => ({
+            avatar: row.actor_avatar || null,
+            actorName: row.actor_name || null,
             id: row.id,
             title: row.title,
             description: row.description,
@@ -46,15 +58,14 @@ export async function createNotification(
         }
 
 
-        const notificationData = {
-            user_id: userId,
-            title,
-            description,
-            type,
-            link,
-            is_read: false,
-        };
-        await db.query('INSERT INTO notifications (user_id, title, description, type, link, is_read) VALUES ($1, $2, $3, $4, $5, $6)', Object.values(notificationData));
+        await ensureActorColumn();
+        const actorRaw = metadata?.actorId ?? metadata?.contactId ?? metadata?.followerId ?? null;
+        const actorId = actorRaw != null && Number.isFinite(Number(actorRaw)) ? Number(actorRaw) : null;
+        if (actorColumnReady) {
+            await db.query('INSERT INTO notifications (user_id, title, description, type, link, is_read, actor_id) VALUES ($1, $2, $3, $4, $5, $6, $7)', [userId, title, description, type, link, false, actorId]);
+        } else {
+            await db.query('INSERT INTO notifications (user_id, title, description, type, link, is_read) VALUES ($1, $2, $3, $4, $5, $6)', [userId, title, description, type, link, false]);
+        }
     } catch (error) {
         handleDbError(error, 'creating notification');
     }

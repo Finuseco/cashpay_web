@@ -159,7 +159,8 @@ export async function processCashPayAccountPayment(args: {
                     merchantUserId,
                     'Encaissement via Lien',
                     `Vous avez reçu ${args.amount} ${currency} via votre lien "${info.title}" de la part de ${user.full_name}.`,
-                    'general'
+                    'general',
+                    { actorId: user.id }
                 );
 
                 if (info.email) {

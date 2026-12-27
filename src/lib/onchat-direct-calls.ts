@@ -14,13 +14,13 @@ async function notifyCallOutcome(kind:'missed'|'rejected'|'completed',call:any,a
   const video=call.is_video===true;
   if(kind==='missed'){
    await createNotification(receiverId,video?'Appel vidéo manqué':'Appel manqué',`${await userName(callerId)} a essayé de vous joindre.`,video?'missed_video_call':'missed_audio_call',{contactId:callerId});
-   await createNotification(callerId,'Appel sans réponse',`${await userName(receiverId)} n’a pas répondu.`,'general');
+   await createNotification(callerId,'Appel sans réponse',`${await userName(receiverId)} n’a pas répondu.`,'general',{actorId:receiverId});
   }else if(kind==='rejected'){
-   await createNotification(callerId,'Appel refusé',`${await userName(receiverId)} a décliné votre appel.`,'general');
+   await createNotification(callerId,'Appel refusé',`${await userName(receiverId)} a décliné votre appel.`,'general',{actorId:receiverId});
   }else{
    const d=fmtDuration(seconds);
-   await createNotification(callerId,'Appel terminé',`Appel avec ${await userName(receiverId)} · durée ${d}`,'general');
-   await createNotification(receiverId,'Appel terminé',`Appel avec ${await userName(callerId)} · durée ${d}`,'general');
+   await createNotification(callerId,'Appel terminé',`Appel avec ${await userName(receiverId)} · durée ${d}`,'general',{actorId:receiverId});
+   await createNotification(receiverId,'Appel terminé',`Appel avec ${await userName(callerId)} · durée ${d}`,'general',{actorId:callerId});
   }
  }catch(e){console.error('[calls] notification',e);}
 }
