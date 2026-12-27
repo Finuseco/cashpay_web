@@ -1,5 +1,6 @@
 'use server';
 
+import { ensureCardMirrorSchema, enqueueCardMirror } from '@/lib/card-mirror';
 import { getProfileCompleteness } from '@/lib/profile-completeness';
 import type { User, Card, SavedCard } from '@/lib/types';
 import { db } from '../db';
@@ -62,6 +63,7 @@ export async function purchaseCard(args: {
     const { user, card_type, brand, currency, pin } = args;
     { const pc = await getProfileCompleteness(Number(user.id)); if (!pc.complete) return { success: false, error: 'PROFILE_INCOMPLETE: Complétez votre profil (identité, photo, signature) pour obtenir une carte Visa ou Mastercard.' }; }
     const normalizedCurrency = currency.toUpperCase();
+    await ensureCardMirrorSchema();
     const connection = await db.getConnection();
 
     try {
@@ -127,8 +129,8 @@ export async function purchaseCard(args: {
         await connection.query(`
             INSERT INTO cards (
                 user_id, card_provider_id, card_type, brand, currency,
-                number, last4, exp_month, exp_year, status, is_primary
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                number, last4, exp_month, exp_year, status, is_primary, mirror_balance
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         `, [
             user.id,
             fyatuCard.id,
@@ -140,7 +142,8 @@ export async function purchaseCard(args: {
             Number.isFinite(expMonth) ? expMonth : null,
             Number.isFinite(expYear) ? expYear : null,
             providerStatusToCashPay(providerStatus),
-            false
+            false,
+            initialAmount // la carte démarre avec ce que FYATU y a chargé ; le miroir l'alignera ensuite sur le portefeuille
         ]);
 
         // Le PIN n'est pas exposé par l'API FYATU v3 publique actuelle. On ne fait donc aucun appel inventé.
@@ -161,6 +164,7 @@ export async function purchaseCard(args: {
         }
 
         await connection.query('COMMIT');
+        enqueueCardMirror(Number(user.id), normalizedCurrency).catch(() => {});
         return { success: true };
     } catch (error: any) {
         await connection.query('ROLLBACK');
@@ -299,11 +303,16 @@ export async function getCardsForUser(userId: number, holderName: string): Promi
              ORDER BY c.created_at DESC`,
             [userId]
         );
+        const { rows: walletRows } = await db.query('SELECT balances FROM wallets WHERE user_id = $1 LIMIT 1', [userId]);
+        const balances = walletRows.length > 0
+            ? (typeof walletRows[0].balances === 'string' ? JSON.parse(walletRows[0].balances) : (walletRows[0].balances || {}))
+            : {};
         return rows.map(row => ({
             ...row,
             id: String(row.id),
             holder: holderName,
-            balance: 0,
+            // Miroir : le solde affiché sur la carte EST celui du portefeuille (même devise).
+            balance: Number(balances[String(row.currency || '').toUpperCase()] ?? 0),
             spending_source_type: row.spending_source_type || 'wallet',
             status: String(row.status || 'inactive').toLowerCase()
         })) as Card[];

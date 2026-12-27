@@ -63,6 +63,7 @@ const nextConfig = {
     ignoreDuringBuilds: true,
   },
   experimental: {
+    instrumentationHook: true,
     missingSuspenseWithCSRBailout: false,
     serverActions: {
       bodySizeLimit: '20mb',

@@ -306,3 +306,17 @@ export function formatJitResponse(jitToken: string, approve: boolean, amount: nu
         response: { code: approve ? '0000' : '1001', memo: approve ? 'Success' : 'Insufficient Funds', amount }
     };
 }
+
+
+/**
+ * Miroir : alimente la carte depuis le float FYATU (le portefeuille CashPay n'est PAS débité ici).
+ * `reference` sert de clé d'idempotence : la même référence ne peut jamais financer deux fois.
+ */
+export async function fundFYATUCard(cardId: string, amount: number, reference: string) {
+    return unwrap(await fyatuRequest(`/cards/${cardId}/fund`, 'POST', { amount, reference }));
+}
+
+/** Miroir : retire de l'argent de la carte vers le float FYATU. */
+export async function unloadFYATUCard(cardId: string, amount: number, reference: string) {
+    return unwrap(await fyatuRequest(`/cards/${cardId}/unload`, 'POST', { amount, reference }));
+}
