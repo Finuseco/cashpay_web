@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 const TYPES: Record<string, string> = {
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
     webm: 'audio/webm', ogg: 'audio/ogg', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4',
-    mp4: 'video/mp4', pdf: 'application/pdf', doc: 'application/msword',
+    mp4: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', pdf: 'application/pdf', doc: 'application/msword',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
 const ALLOWED_ROOTS = ['images', 'uploads', 'onchat'];
@@ -57,56 +57,70 @@ export async function GET(request: NextRequest, { params }: { params: { path: st
     const type = TYPES[ext];
     if (!type) return new NextResponse('Type non autorisé', { status: 415 });
 
-    let data: Buffer;
+    let size: number;
     try {
-        data = await fs.readFile(target);
+        size = (await fs.stat(target)).size;
     } catch {
         return new NextResponse('Introuvable', { status: 404 });
     }
+    const cache = privateAttachment ? 'private, no-store' : 'public, max-age=3600';
+    const isVideo = type.startsWith('video/');
+    const contentType = ext === 'webm' && target.includes(`${path.sep}videos${path.sep}`) ? 'video/webm' : type;
 
-    // Support minimal des requêtes Range (lecture audio/vidéo dans le navigateur).
+    // Lecture partielle : on ne lit que les octets demandés (lecture vidéo rapide, démarrage immédiat, pas de fichier entier en mémoire).
+    const readSlice = async (start: number, end: number) => {
+        const handle = await fs.open(target, 'r');
+        try {
+            const length = end - start + 1;
+            const buf = Buffer.alloc(length);
+            await handle.read(buf, 0, length, start);
+            return new Uint8Array(buf);
+        } finally { await handle.close(); }
+    };
+
     const range = request.headers.get('range');
-    if (range) {
-        const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (range || isVideo) {
+        const match = range ? /^bytes=(\d*)-(\d*)$/.exec(range) : null;
         let start = 0;
-        let end = data.length - 1;
-        let valid = Boolean(match && (match[1] || match[2]));
-        if (valid && match) {
+        // Sans borne de fin, on sert un premier morceau de 1 Mo maximum pour démarrer vite.
+        const CHUNK = 1024 * 1024;
+        let end = Math.min(size - 1, start + CHUNK - 1);
+        let valid = !range || Boolean(match && (match[1] || match[2]));
+        if (range && valid && match) {
             if (!match[1]) {
                 const suffix = Number(match[2]);
                 valid = Number.isSafeInteger(suffix) && suffix > 0;
-                start = Math.max(0, data.length - suffix);
+                start = Math.max(0, size - suffix);
+                end = size - 1;
             } else {
                 start = Number(match[1]);
-                end = match[2] ? Math.min(Number(match[2]), end) : end;
+                end = match[2] ? Math.min(Number(match[2]), size - 1) : Math.min(size - 1, start + CHUNK - 1);
                 valid = Number.isSafeInteger(start) && Number.isSafeInteger(end);
             }
         }
-        if (!valid || start > end || start >= data.length) {
-            return new NextResponse(null, { status: 416, headers: {
-                'Content-Range': `bytes */${data.length}`,
-                'Cache-Control': privateAttachment ? 'private, no-store' : 'public, max-age=3600',
-            } });
+        if (!valid || start > end || start >= size) {
+            return new NextResponse(null, { status: 416, headers: { 'Content-Range': `bytes */${size}`, 'Cache-Control': cache } });
         }
-        return new NextResponse(new Uint8Array(data.subarray(start, end + 1)), {
+        return new NextResponse(await readSlice(start, end), {
             status: 206,
             headers: {
-                'Content-Type': type,
-                'Content-Range': `bytes ${start}-${end}/${data.length}`,
+                'Content-Type': contentType,
+                'Content-Range': `bytes ${start}-${end}/${size}`,
                 'Accept-Ranges': 'bytes',
                 'Content-Length': String(end - start + 1),
-                'Cache-Control': privateAttachment ? 'private, no-store' : 'public, max-age=3600',
+                'Cache-Control': cache,
                 'X-Content-Type-Options': 'nosniff',
             },
         });
     }
 
+    const data = await fs.readFile(target);
     return new NextResponse(new Uint8Array(data), {
         headers: {
-            'Content-Type': type,
-            'Content-Length': String(data.length),
+            'Content-Type': contentType,
+            'Content-Length': String(size),
             'Accept-Ranges': 'bytes',
-            'Cache-Control': privateAttachment ? 'private, no-store' : 'public, max-age=3600',
+            'Cache-Control': cache,
             'X-Content-Type-Options': 'nosniff',
         },
     });
