@@ -366,8 +366,8 @@ export async function listFYATUBins(): Promise<any[]> {
 export async function resolveFYATUBin(brand: string, currency: string): Promise<string | null> {
     const b = brand.toUpperCase();
     const c = currency.toUpperCase();
-    const forced = process.env[`FYATU_BIN_${b}_${c}`] || process.env[`FYATU_BIN_${b}`];
-    if (forced) return forced.trim();
+    const forced = (config.fyatu as any).bins?.[b]?.[c] || process.env[`FYATU_BIN_${b}`];
+    if (forced) return String(forced).trim();
     const bins = await listFYATUBins();
     const match = bins.find(x =>
         String(x.scheme || '').toUpperCase() === b &&

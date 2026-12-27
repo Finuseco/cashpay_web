@@ -16,9 +16,10 @@ import { db } from '@/lib/db';
 import { getFYATUCard, fundFYATUCard, unloadFYATUCard, freezeFYATUCard, setFYATUCardLimits, FYATUError } from '@/services/fyatu';
 import { createNotification } from '@/lib/actions/notification.actions';
 
-const CAP = Number(process.env.CARD_MIRROR_CAP || 500);            // plafond miroir par carte (devise de la carte)
-const RESERVE = Number(process.env.CARD_MIRROR_RESERVE || 0);      // part du portefeuille jamais envoyée sur la carte
-const MIN_STEP = Number(process.env.CARD_MIRROR_MIN_STEP || 1);    // on ne bouge pas la carte pour moins que ça
+import { config } from '@/config';
+const CAP = config.fyatu.mirror.cap;           // plafond miroir par carte (devise de la carte)
+const RESERVE = config.fyatu.mirror.reserve;   // part du portefeuille jamais envoyée sur la carte
+const MIN_STEP = config.fyatu.mirror.minStep;  // on ne bouge pas la carte pour moins que ça
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 let schemaReady: Promise<void> | null = null;

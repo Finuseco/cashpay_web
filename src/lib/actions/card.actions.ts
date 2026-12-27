@@ -73,7 +73,7 @@ export async function purchaseCard(args: {
 
         const normalizedBrand = brand.toLowerCase();
         if (card_type !== 'virtuelle') throw new Error('Les cartes physiques ne sont pas encore disponibles. Choisissez une carte virtuelle.');
-        if (!['USD', 'EUR'].includes(normalizedCurrency)) throw new Error('Les cartes sont disponibles uniquement en USD et en EUR.');
+        if (!(config.fyatu.currencies || ['USD', 'EUR']).includes(normalizedCurrency)) throw new Error('Les cartes sont disponibles uniquement en USD et en EUR.');
         const productToken = await resolveFYATUBin(normalizedBrand, normalizedCurrency);
         if (!productToken) throw new Error(`La carte ${brand.toUpperCase()} ${normalizedCurrency} n'est pas disponible pour le moment.`);
         if (!['USD', 'EUR'].includes(normalizedCurrency)) {
@@ -96,7 +96,7 @@ export async function purchaseCard(args: {
         }
 
         // FYATU exige un financement initial >= 5 USD/EUR. Le financement est débité du wallet programme FYATU, pas du wallet utilisateur CashPay.
-        const initialAmount = Number(process.env.FYATU_CARD_INITIAL_AMOUNT || 5);
+        const initialAmount = Number(config.fyatu.initialAmount || 5);
         if (!Number.isFinite(initialAmount) || initialAmount < 5) {
             throw new Error('FYATU_CARD_INITIAL_AMOUNT doit être au minimum 5.');
         }

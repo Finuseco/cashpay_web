@@ -21,6 +21,24 @@ const config = {
     baseUrl: process.env.FYATU_API_URL || 'https://api.fyatu.com/api/v3',
     appId: process.env.FYATU_APP_ID,
     secretKey: process.env.FYATU_SECRET_KEY,
+    // ---- Réglages cartes (modifiables ici, plus besoin du fichier .env) ----
+    // Devises de carte autorisées (Fyatu : USD et EUR uniquement).
+    currencies: ['USD', 'EUR'] as string[],
+    // Identifiant de produit (BIN) Fyatu par marque et par devise.
+    // Laissez '' pour la détection automatique (premier produit disponible de la marque et de la devise).
+    // Sinon collez le binId affiché dans le tableau de bord Fyatu (ex. 'USVISAV01').
+    bins: {
+      VISA:       { USD: process.env.FYATU_BIN_VISA_USD       || '', EUR: process.env.FYATU_BIN_VISA_EUR       || '' },
+      MASTERCARD: { USD: process.env.FYATU_BIN_MASTERCARD_USD || '', EUR: process.env.FYATU_BIN_MASTERCARD_EUR || '' },
+    } as Record<string, Record<string, string>>,
+    // Financement initial envoyé à la création (minimum Fyatu : 5).
+    initialAmount: Number(process.env.FYATU_CARD_INITIAL_AMOUNT || 5),
+    // Miroir portefeuille <-> carte.
+    mirror: {
+      cap: Number(process.env.CARD_MIRROR_CAP || 500),        // plafond par carte (devise de la carte)
+      reserve: Number(process.env.CARD_MIRROR_RESERVE || 0),  // part du portefeuille jamais envoyée sur la carte
+      minStep: Number(process.env.CARD_MIRROR_MIN_STEP || 1), // écart minimal avant de bouger la carte
+    },
   },
   apiKeys: {
     google: process.env.GOOGLE_CLIENT_ID,
