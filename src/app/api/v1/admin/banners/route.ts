@@ -45,10 +45,18 @@ export async function POST(request: Request) {
       if (!Number(b.version_code)) throw Error("Code de version requis pour une mise à jour.");
       if (!link) throw Error("Lien de téléchargement requis pour une mise à jour.");
     } else if (mediaType === "video" ? !video : !image) throw Error(mediaType === "video" ? "Une vidéo (MP4/WebM) est requise." : "Une image (PNG/JPG) est requise.");
+    // Durée d'affichage : « N heures » à partir du début (ou de maintenant) → la fin est calculée ici, la bannière s'arrête seule.
+    let endsAt = date(b.ends_at);
+    const durationH = Math.min(24 * 365, Math.max(0, Number(b.duration_hours) || 0));
+    if (!endsAt && durationH > 0) {
+      const startIso = date(b.starts_at);
+      const base = startIso ? new Date(startIso) : new Date();
+      endsAt = new Date(base.getTime() + durationH * 3600 * 1000).toISOString();
+    }
     const v = [b.placement, String(b.title ?? "").trim().slice(0, 120) || null, String(b.message ?? "").trim().slice(0, 500) || null,
       image, link, platform, String(b.version_name ?? "").trim().slice(0, 30) || null, Number(b.version_code) || null,
       !!b.force_update, b.dismissible === false ? false : true, Math.min(720, Math.max(0, Number(b.repeat_hours) || 24)),
-      Number(b.priority) || 0, b.active === false ? false : true, date(b.starts_at), date(b.ends_at), mediaType, video, b.notify === false ? false : true,
+      Number(b.priority) || 0, b.active === false ? false : true, date(b.starts_at), endsAt, mediaType, video, b.notify === false ? false : true,
       String(b.title_en ?? "").trim().slice(0, 120) || null, String(b.message_en ?? "").trim().slice(0, 500) || null];
     if (id) {
       await db.query(

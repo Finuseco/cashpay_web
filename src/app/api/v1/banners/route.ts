@@ -10,8 +10,14 @@ export const dynamic = "force-dynamic";
  * - agent_below : bannière sous le statut agent de l'accueil
  * - popup : annonces en fenêtre (fermables), à réafficher selon repeat_hours
  */
+let lastExpiry = 0;
 export async function GET(request: Request) {
   try {
+    // Les bannières dont la fin est passée sont désactivées automatiquement (au plus une fois par minute).
+    if (Date.now() - lastExpiry > 60_000) {
+      lastExpiry = Date.now();
+      await db.query("UPDATE app_banners SET active=false,updated_at=NOW() WHERE active AND ends_at IS NOT NULL AND ends_at<=NOW()").catch(() => {});
+    }
     const url = new URL(request.url);
     const platform = ["android", "ios"].includes(url.searchParams.get("platform") || "") ? url.searchParams.get("platform")! : "all";
     const installed = Number(url.searchParams.get("version_code")) || 0;
@@ -24,7 +30,7 @@ export async function GET(request: Request) {
       [platform],
     );
     // Annonce liée à une version : masquée dès que la version installée est égale ou plus récente.
-    // Référence = nom de version saisi (ex. 14.1) si l'app envoie le sien, sinon le code.
+    // Référence = code de version ; à défaut, le nom de version.
     const installedName = (url.searchParams.get("version_name") || "").trim();
     const nums = (v: string) => (v.match(/\d+/g) || []).map(Number);
     const cmp = (x: string, y: string) => {
@@ -35,8 +41,9 @@ export async function GET(request: Request) {
     const upToDate = (b: any) => {
       const vn = String(b.version_name || "").trim();
       const vc = Number(b.version_code) || 0;
-      if (vn && installedName) return cmp(installedName, vn) >= 0;
+      // Le code de version (toujours croissant) fait foi ; le nom n'est qu'un repli (les noms ont été remis à 1.x).
       if (vc > 0 && installed > 0) return installed >= vc;
+      if (vn && installedName) return cmp(installedName, vn) >= 0;
       return false;
     };
     const banners = rows.filter((b) => !upToDate(b));
