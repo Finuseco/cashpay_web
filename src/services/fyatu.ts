@@ -342,31 +342,42 @@ export async function freezeFYATUCard(cardId: string) {
 }
 
 
-let binCache: { at: number; list: any[] } | null = null;
-
-/** Liste des BIN (produits de carte) disponibles pour notre programme. Mise en cache 10 minutes. */
-export async function listFYATUBins(): Promise<any[]> {
-    if (binCache && Date.now() - binCache.at < 10 * 60_000) return binCache.list;
-    const data = unwrap<any>(await fyatuRequest('/bins', 'GET'));
-    const list: any[] = Array.isArray(data) ? data : (Array.isArray(data?.bins) ? data.bins : (Array.isArray(data?.items) ? data.items : []));
-    binCache = { at: Date.now(), list };
-    return list;
-}
-
 /**
- * Choisit le BIN à utiliser pour une marque/devise (carte virtuelle).
- * Priorité : variable d'environnement FYATU_BIN_<MARQUE>_<DEVISE> (ex. FYATU_BIN_VISA_USD), sinon premier BIN « issuable » correspondant.
+ * Choisit le BIN (binId) d'une carte virtuelle. L'API v3.20 n'a PAS de liste de BIN :
+ * le binId se copie depuis la page du BIN dans le tableau de bord Fyatu et se règle dans src/config/index.ts (fyatu.bins).
+ * En SANDBOX, si la marque demandée n'a pas de BIN, on prend le BIN de test disponible dans la même devise.
  */
 export async function resolveFYATUBin(brand: string, currency: string): Promise<string | null> {
     const b = brand.toUpperCase();
     const c = currency.toUpperCase();
-    const forced = (config.fyatu as any).bins?.[b]?.[c] || process.env[`FYATU_BIN_${b}`];
-    if (forced) return String(forced).trim();
-    const bins = await listFYATUBins();
-    const match = bins.find(x =>
-        String(x.scheme || '').toUpperCase() === b &&
-        String(x.currency || '').toUpperCase() === c &&
-        String(x.formFactor || 'VIRTUAL').toUpperCase() === 'VIRTUAL' &&
-        x.issuable !== false);
-    return match?.binId || null;
+    const bins = ((config.fyatu as any).bins || {}) as Record<string, Record<string, string>>;
+    const exact = String(bins[b]?.[c] || '').trim();
+    if (exact) return exact;
+    if (config.fyatu.environment === 'SANDBOX') {
+        for (const brandKey of Object.keys(bins)) {
+            const any = String(bins[brandKey]?.[c] || '').trim();
+            if (any) return any;
+        }
+    }
+    return null;
+}
+
+
+/** Contrôle de branchement (réservé à l'admin) : montre la vraie réponse de Fyatu, jamais montrée aux clients. */
+export async function fyatuDiagnostics() {
+    const steps: Array<{ step: string; ok: boolean; detail: string }> = [];
+    const run = async (step: string, fn: () => Promise<any>) => {
+        try { const r = await fn(); steps.push({ step, ok: true, detail: JSON.stringify(r?.data ?? r).slice(0, 300) }); }
+        catch (e: any) { steps.push({ step, ok: false, detail: `${e?.status || ''} ${e?.errorCode || ''} ${e?.message || ''}`.trim() }); }
+    };
+    await run('ping', () => fyatuRequest('/ping'));
+    await run('cardholders (scope cardholders:read)', () => fyatuRequest('/cardholders', 'GET', undefined, { queryParams: { limit: 1 } }));
+    await run('cards (scope cards:read)', () => fyatuRequest('/cards', 'GET', undefined, { queryParams: { limit: 1 } }));
+    return {
+        environment: config.fyatu.environment,
+        baseUrl: config.fyatu.baseUrl,
+        apiKey: apiKey ? `présente (${apiKey.length} caractères, début ${apiKey.slice(0, 4)}…)` : 'ABSENTE',
+        bins: (config.fyatu as any).bins,
+        steps,
+    };
 }

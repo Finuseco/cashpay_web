@@ -122,10 +122,9 @@ export async function purchaseCard(args: {
             name: `${user.first_name || ''} ${user.last_name || ''}`.trim()
         }, `card_${user.id}_${crypto.randomUUID()}`);
 
+        // La carte existe déjà chez l'émetteur : on enregistre sa vraie marque (jamais d'échec après création).
         const providerBrand = String(fyatuCard.brand || brand).toLowerCase();
-        if (providerBrand !== brand.toLowerCase()) {
-            throw new Error(`Le produit FYATU sélectionné retourne ${providerBrand.toUpperCase()} alors que ${brand.toUpperCase()} a été demandé.`);
-        }
+        if (providerBrand !== brand.toLowerCase()) console.warn(`[Carte] marque demandée ${brand} / émise ${providerBrand} (binId ${productToken})`);
 
         const expiry = String(fyatuCard.expiryDate || '');
         const [expMonthRaw, expYearRaw] = expiry.split('/');

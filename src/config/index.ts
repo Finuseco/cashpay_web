@@ -30,11 +30,12 @@ const config = {
     // Devises de carte autorisées (Fyatu : USD et EUR uniquement).
     currencies: ['USD', 'EUR'] as string[],
     // Identifiant de produit (BIN) Fyatu par marque et par devise.
-    // Laissez '' pour la détection automatique (premier produit disponible de la marque et de la devise).
-    // Sinon collez le binId affiché dans le tableau de bord Fyatu (ex. 'USVISAV01').
+    // binId de chaque produit, à copier depuis la page du BIN dans le tableau de bord Fyatu (« BIN ID »).
+    // L'API ne fournit pas de liste : un binId vide = carte indisponible pour cette marque/devise.
+    // Sandbox : TESTMCV (Mastercard USD virtuelle). Ajoutez le binId Visa quand vous l'avez, ex. VISA: { USD: 'XXXX' }.
     bins: {
       VISA:       { USD: process.env.FYATU_BIN_VISA_USD       || '', EUR: process.env.FYATU_BIN_VISA_EUR       || '' },
-      MASTERCARD: { USD: process.env.FYATU_BIN_MASTERCARD_USD || '', EUR: process.env.FYATU_BIN_MASTERCARD_EUR || '' },
+      MASTERCARD: { USD: process.env.FYATU_BIN_MASTERCARD_USD || ((process.env.FYATU_ENVIRONMENT || 'SANDBOX').toUpperCase() === 'LIVE' ? '' : 'TESTMCV'), EUR: process.env.FYATU_BIN_MASTERCARD_EUR || '' },
     } as Record<string, Record<string, string>>,
     // Amorce technique imposée par le fournisseur : une carte ne peut pas être créée à 0.
     // Ce n'est NI un bonus NI un solde client : l'avance vient du float de l'entreprise,
