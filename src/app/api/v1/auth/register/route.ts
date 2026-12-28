@@ -516,7 +516,7 @@ export async function POST(request: Request) {
                     body?.representative ?? null,
 
                 id_type:
-                    cleanString(body?.id_type),
+                    ({ carte_identite: 'national_id', carte_electeur: 'national_id', passeport: 'passport', permis_conduire: 'driver_license' } as Record<string, string>)[cleanString(body?.id_type)] || cleanString(body?.id_type),
 
                 id_number:
                     cleanString(body?.id_number),

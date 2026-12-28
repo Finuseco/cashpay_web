@@ -11,7 +11,9 @@ export const dynamic = 'force-dynamic';
 
 const GENDERS = ['male', 'female'];
 const MARITAL = ['single', 'married', 'divorced', 'widowed'];
-const ID_TYPES = ['carte_identite', 'passeport', 'permis_conduire', 'carte_electeur'];
+// Valeurs réellement stockées dans user_documents.id_type (comme l'inscription web et les agents).
+const ID_TYPES = ['national_id', 'passport', 'driver_license'];
+const LEGACY_ID_TYPES: Record<string, string> = { carte_identite: 'national_id', carte_electeur: 'national_id', passeport: 'passport', permis_conduire: 'driver_license' };
 const TEXT_FIELDS = ['first_name', 'middle_name', 'last_name', 'company_name', 'birth_place', 'nationality', 'profession', 'city', 'address'];
 
 const clean = (v: any) => (typeof v === 'string' ? v.trim() : '');
@@ -68,7 +70,8 @@ export async function POST(req: Request) {
   }
 
   if (body.id_number !== undefined || body.id_front_image) {
-    const idType = clean(body.id_type);
+    const idTypeRaw = clean(body.id_type);
+    const idType = LEGACY_ID_TYPES[idTypeRaw] || idTypeRaw;
     const idNumber = clean(body.id_number);
     if (!ID_TYPES.includes(idType)) return bad("Type de pièce d'identité invalide.");
     if (idNumber.length < 4 || idNumber.length > 40) return bad("Numéro de pièce invalide.");

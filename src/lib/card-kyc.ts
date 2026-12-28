@@ -3,6 +3,9 @@ import config from '@/config';
 import type { FyatuCardholderInput } from '@/services/fyatu';
 
 const ID_TYPES: Record<string, 'PASSPORT' | 'NATIONAL_ID' | 'DRIVERS_LICENSE'> = {
+  passport: 'PASSPORT',
+  national_id: 'NATIONAL_ID',
+  driver_license: 'DRIVERS_LICENSE',
   passeport: 'PASSPORT',
   carte_identite: 'NATIONAL_ID',
   carte_electeur: 'NATIONAL_ID',
