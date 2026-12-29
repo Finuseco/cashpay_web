@@ -384,8 +384,8 @@ export async function GET(request: NextRequest) {
         (SELECT COUNT(*)::int FROM onchat_video_favorites vf WHERE vf.media_id=m.id) AS favorites_count,
         sound.title AS sound_title,sound.author_user_id AS sound_author_id,sound_user.full_name AS sound_author_name,sound_user.profile_photo AS sound_author_avatar,
         COALESCE(sound.source_media_id,sound.media_id) AS sound_source_id,
-        (sound_root.allow_reuse=TRUE AND sound_media.visibility='public' AND (sound_media.expires_at IS NULL OR sound_media.expires_at>NOW())) AS sound_allow_reuse,
-        CASE WHEN sound_media.visibility='public' AND (sound_media.expires_at IS NULL OR sound_media.expires_at>NOW()) THEN COALESCE(sound_media.file_url,'https://app.cashpay-all.com'||sound_media.file_path) ELSE '' END AS sound_url,
+        (sound_root.allow_reuse=TRUE AND sound_media.visibility='public') AS sound_allow_reuse,
+        CASE WHEN sound_media.visibility='public' THEN COALESCE(sound_media.file_url,'https://app.cashpay-all.com'||sound_media.file_path) ELSE '' END AS sound_url,
         m.owner_type,
         m.owner_id,
         m.media_type,
@@ -442,7 +442,7 @@ export async function GET(request: NextRequest) {
       LEFT JOIN followable_entities publisher_entity ON m.owner_type <> 'user' AND publisher_entity.id = m.owner_id AND publisher_entity.entity_type = m.owner_type
       WHERE m.media_type = 'video'
         AND (m.visibility = 'public' OR ($5 = 'mine' AND m.owner_type = 'user' AND m.owner_id = $3::integer))
-        AND (m.expires_at IS NULL OR m.expires_at > NOW())
+       
         AND ($4::integer IS NULL OR (m.owner_type='user' AND m.owner_id=$4))
         AND ($4::integer IS NOT NULL OR $5 IN ('explore','popular') OR (m.owner_type='user' AND $5='mine' AND m.owner_id=$3) OR ($5='following' AND m.owner_type='user' AND EXISTS(SELECT 1 FROM user_followers f WHERE f.follower_user_id=$3 AND f.followed_user_id=m.owner_id)) OR ($5='friends' AND m.owner_type='user' AND EXISTS(SELECT 1 FROM user_followers f1 WHERE f1.follower_user_id=$3 AND f1.followed_user_id=m.owner_id) AND EXISTS(SELECT 1 FROM user_followers f2 WHERE f2.follower_user_id=m.owner_id AND f2.followed_user_id=$3)) OR ($5='favorites' AND EXISTS(SELECT 1 FROM onchat_video_favorites f WHERE f.user_id=$3 AND f.media_id=m.id)))
 

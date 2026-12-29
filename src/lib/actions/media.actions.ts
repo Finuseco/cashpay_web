@@ -41,6 +41,7 @@ export async function deleteExpiredMedia(): Promise<{
             FROM media
             WHERE expires_at IS NOT NULL
               AND expires_at <= NOW()
+              AND media_type <> 'video'
             `
         );
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { ensureVideoSocialTables } from "@/lib/onchat-video-schema";
 import { getAuthenticatedUser } from "@/lib/actions/user.actions";
+import { notifyVideoActivity } from "@/lib/follower-notify";
 
 async function getVideo(id: number, userId: number | null = null) {
   const result = await db.query(
@@ -11,7 +12,7 @@ async function getVideo(id: number, userId: number | null = null) {
     WHERE id = $1
       AND media_type = 'video'
       AND (visibility = 'public' OR (owner_type = 'user' AND owner_id = $2::int))
-      AND (expires_at IS NULL OR expires_at > NOW())
+     
     LIMIT 1
     `,
     [id, userId]
@@ -63,7 +64,7 @@ export async function POST(
       );
     }
 
-    await db.query(
+    const inserted = await db.query(
       `
       INSERT INTO media_likes (
         media_id,
@@ -71,9 +72,11 @@ export async function POST(
       )
       VALUES ($1, $2)
       ON CONFLICT (media_id, user_id) DO NOTHING
+      RETURNING media_id
       `,
       [id, Number(user.id)]
     );
+    if (inserted.rows.length > 0) void notifyVideoActivity(id, Number(user.id), 'like');
 
     const countResult = await db.query(
       `

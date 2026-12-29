@@ -40,7 +40,7 @@ export async function createNotification(
     userId: number, 
     title: string, 
     description: string,
-    type: 'new_message' | 'missed_audio_call' | 'missed_video_call' | 'meeting_invite' | 'general' | 'game_invite' | 'pos_sale' | 'new_follower' = 'general',
+    type: 'new_message' | 'missed_audio_call' | 'missed_video_call' | 'meeting_invite' | 'general' | 'game_invite' | 'pos_sale' | 'new_follower' | 'video_like' | 'video_comment' | 'photo_like' = 'general',
     metadata?: Record<string, any>
 ): Promise<void> {
     try {
@@ -55,14 +55,20 @@ export async function createNotification(
             link = `/agent/history`;
         } else if (type === 'new_follower' && metadata?.followerId) {
             link = `/agent/sellers/${metadata.followerId}`;
+        } else if ((type === 'video_like' || type === 'video_comment' || type === 'photo_like') && metadata?.mediaId) {
+            link = `onchat-media:${metadata.mediaId}`;
         }
-
 
         await ensureActorColumn();
         const actorRaw = metadata?.actorId ?? metadata?.contactId ?? metadata?.followerId ?? null;
         const actorId = actorRaw != null && Number.isFinite(Number(actorRaw)) ? Number(actorRaw) : null;
         if (actorColumnReady) {
-            await db.query('INSERT INTO notifications (user_id, title, description, type, link, is_read, actor_id) VALUES ($1, $2, $3, $4, $5, $6, $7)', [userId, title, description, type, link, false, actorId]);
+            try {
+                await db.query('INSERT INTO notifications (user_id, title, description, type, link, is_read, actor_id) VALUES ($1, $2, $3, $4, $5, $6, $7)', [userId, title, description, type, link, false, actorId]);
+            } catch (e) {
+                // Si la base refuse un nouveau type (contrainte), on enregistre quand même l'alerte en « general ».
+                await db.query('INSERT INTO notifications (user_id, title, description, type, link, is_read, actor_id) VALUES ($1, $2, $3, $4, $5, $6, $7)', [userId, title, description, 'general', link, false, actorId]);
+            }
         } else {
             await db.query('INSERT INTO notifications (user_id, title, description, type, link, is_read) VALUES ($1, $2, $3, $4, $5, $6)', [userId, title, description, type, link, false]);
         }

@@ -28,3 +28,22 @@ export async function notifyNewFollower(followedId: number, followerId: number) 
     console.error('[follower-notify]', e);
   }
 }
+
+/** Prévient le propriétaire d'une vidéo d'un like ou d'un commentaire (jamais bloquant, jamais pour soi-même). */
+export async function notifyVideoActivity(mediaId: number, actorId: number, kind: 'like' | 'comment', excerpt?: string) {
+  try {
+    const m = await db.query("SELECT owner_id FROM media WHERE id=$1 AND owner_type='user'", [mediaId]);
+    const ownerId = Number(m.rows[0]?.owner_id);
+    if (!ownerId || ownerId === actorId) return;
+    const a = await db.query('SELECT full_name FROM users WHERE id=$1', [actorId]);
+    const name = a.rows[0]?.full_name || 'Quelqu’un';
+    if (kind === 'like') {
+      await createNotification(ownerId, 'Nouveau like', `${name} a aimé votre vidéo.`, 'video_like', { actorId, mediaId });
+    } else {
+      const ex = (excerpt || '').trim().slice(0, 80);
+      await createNotification(ownerId, 'Nouveau commentaire', `${name} a commenté votre vidéo${ex ? ' : « ' + ex + ' »' : '.'}`, 'video_comment', { actorId, mediaId });
+    }
+  } catch (e) {
+    console.error('[video-activity]', e);
+  }
+}

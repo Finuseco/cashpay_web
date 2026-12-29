@@ -10,7 +10,7 @@ const jobs=new Map<number,Promise<boolean>>();
 export async function GET(_request:Request,{params}:{params:{id:string}}){
  const id=Number(params.id);if(!Number.isSafeInteger(id)||id<=0)return new NextResponse(null,{status:400});
  try{
-  const {rows}=await db.query("SELECT file_path FROM media WHERE id=$1 AND media_type='video' AND visibility='public' AND (expires_at IS NULL OR expires_at>NOW())",[id]);
+  const {rows}=await db.query("SELECT file_path FROM media WHERE id=$1 AND media_type='video' AND visibility='public'",[id]);
   if(!rows[0]?.file_path)return new NextResponse(null,{status:404});
   const root=path.resolve(process.cwd(),'public'),input=path.resolve(root,String(rows[0].file_path).replace(/^\/+/,''));
   if(!input.startsWith(root+path.sep))return new NextResponse(null,{status:404});

@@ -13,9 +13,9 @@ export async function GET(request:NextRequest,{params}:{params:{id:string}}){
    (SELECT COUNT(DISTINCT follower_user_id)::int FROM user_followers WHERE followed_user_id=u.id) AS followers,
    (SELECT COUNT(DISTINCT followed_user_id)::int FROM user_followers WHERE follower_user_id=u.id) AS following,
    EXISTS(SELECT 1 FROM user_followers WHERE followed_user_id=u.id AND follower_user_id=$2) AS is_following,
-   (SELECT COUNT(*)::int FROM media WHERE owner_type='user' AND owner_id=u.id AND visibility='public' AND (expires_at IS NULL OR expires_at>NOW())) AS media,
-   (SELECT COUNT(*)::int FROM media WHERE owner_type='user' AND owner_id=u.id AND media_type='video' AND visibility='public' AND (expires_at IS NULL OR expires_at>NOW())) AS videos,
-   (SELECT COUNT(*)::int FROM media_likes l JOIN media m ON m.id=l.media_id WHERE m.owner_type='user' AND m.owner_id=u.id AND m.visibility='public' AND (m.expires_at IS NULL OR m.expires_at>NOW())) AS likes
+   (SELECT COUNT(*)::int FROM media WHERE owner_type='user' AND owner_id=u.id AND visibility='public') AS media,
+   (SELECT COUNT(*)::int FROM media WHERE owner_type='user' AND owner_id=u.id AND media_type='video' AND visibility='public') AS videos,
+   (SELECT COUNT(*)::int FROM media_likes l JOIN media m ON m.id=l.media_id WHERE m.owner_type='user' AND m.owner_id=u.id AND m.visibility='public') AS likes
    FROM users u WHERE u.id=$1`,[id,viewer?.id||null]);
   if(!rows.length)return NextResponse.json({success:false,error:'Créateur introuvable.'},{status:404});
   const {rows:sounds}=await db.query(`SELECT m.id AS "videoId",COALESCE(s.source_media_id,m.id) AS "sourceId",
@@ -26,8 +26,8 @@ export async function GET(request:NextRequest,{params}:{params:{id:string}}){
    JOIN users a ON a.id=COALESCE(s.author_user_id,m.owner_id)
    JOIN media source ON source.id=COALESCE(s.source_media_id,m.id)
    LEFT JOIN onchat_video_sounds root ON root.media_id=source.id
-   WHERE m.owner_type='user' AND m.owner_id=$1 AND m.media_type='video' AND m.visibility='public' AND (m.expires_at IS NULL OR m.expires_at>NOW())
-   AND source.visibility='public' AND (source.expires_at IS NULL OR source.expires_at>NOW())
+   WHERE m.owner_type='user' AND m.owner_id=$1 AND m.media_type='video' AND m.visibility='public'
+   AND source.visibility='public'
    AND (($2='original' AND s.source_media_id IS NULL) OR ($2='used' AND s.source_media_id IS NOT NULL))
    ORDER BY m.created_at DESC,m.id DESC LIMIT $3 OFFSET $4`,[id,section,limit+1,offset]);
   const u=rows[0];

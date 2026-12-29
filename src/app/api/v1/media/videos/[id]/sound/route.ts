@@ -20,7 +20,7 @@ export async function PATCH(request:Request,{params}:{params:{id:string}}){
   if(typeof body.allowReuse!=='boolean'||(body.allowReuse&&body.rightsConfirmed!==true))return NextResponse.json({success:false,error:'Confirmez vos droits sur ce son original.'},{status:400});
   const result=await db.query(`INSERT INTO onchat_video_sounds(media_id,author_user_id,title,allow_reuse,rights_confirmed_at)
    SELECT m.id,$2,$3,$4,CASE WHEN $4 THEN NOW() ELSE NULL END FROM media m
-   WHERE m.id=$1 AND m.owner_type='user' AND m.owner_id=$2 AND m.media_type='video' AND m.visibility='public' AND (m.expires_at IS NULL OR m.expires_at>NOW())
+   WHERE m.id=$1 AND m.owner_type='user' AND m.owner_id=$2 AND m.media_type='video' AND m.visibility='public'
    ON CONFLICT(media_id) DO UPDATE SET allow_reuse=EXCLUDED.allow_reuse,rights_confirmed_at=CASE WHEN EXCLUDED.allow_reuse THEN NOW() ELSE onchat_video_sounds.rights_confirmed_at END
    WHERE onchat_video_sounds.author_user_id=$2 AND onchat_video_sounds.source_media_id IS NULL RETURNING media_id`,[id,user.id,String(body.title||'Son original').trim().slice(0,160),body.allowReuse]);
   if(!result.rows.length)return NextResponse.json({success:false,error:'Seul l’auteur de ce son original peut en modifier les droits.'},{status:403});
