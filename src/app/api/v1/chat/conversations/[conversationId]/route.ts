@@ -182,6 +182,13 @@ export async function POST(
         const value = body.metadata[key];
         if (typeof value === 'string' && value.length <= 512) metadata[key] = value;
       }
+      // Réponses citées, produits Jojo et partages (vidéo, photo, lien) : conservés pour être affichés dans la discussion.
+      const richKeys = ['replyToId', 'replyToName', 'replyToText', 'jojoProductId', 'jojoName', 'jojoPrice', 'jojoCurrency', 'jojoImage', 'jojoUrl',
+        'shareKind', 'shareMediaId', 'shareUrl', 'shareTitle', 'shareThumb', 'shareSite'];
+      for (const key of richKeys) {
+        const value = body.metadata[key];
+        if (typeof value === 'string' && value.length <= 1024) metadata[key] = value;
+      }
     }
     if(type==='location'){try{Object.assign(metadata,validatedLocation(body.metadata));}catch(error){return NextResponse.json({success:false,error:(error as Error).message},{status:400});}}
     if (fileUrl) Object.assign(metadata, { fileUrl, fileName: fileName || 'Pièce jointe' });
