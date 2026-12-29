@@ -1,3 +1,4 @@
+import { notifyStaffOfRequest } from '@/lib/staff-alerts';
 import { ensureOriginColumns, originFromRequest, notifyCustomer, providerName, money, dateFr } from '@/lib/intl-notify';
 import { getProfileCompleteness } from '@/lib/profile-completeness';
 import { NextRequest, NextResponse } from 'next/server';
@@ -275,7 +276,10 @@ export async function POST(request: NextRequest) {
     {
       const pv = providerName(provider);
       const cur = String(expectedCurrency || '');
-      const un = await db.query('SELECT full_name FROM users WHERE id=$1', [userId]);
+      const un = await db.query('SELECT full_name, country FROM users WHERE id=$1', [userId]);
+      void notifyStaffOfRequest({ kind: 'intl_claim', country: String(un.rows[0]?.country || ''), requesterId: Number(userId), reference: String(trackingNumber),
+        summary: `${pv} : réclamation de ${money(Number(expectedAmount), cur)} (suivi ${trackingNumber}) par ${un.rows[0]?.full_name || 'un client'}.`,
+        lines: [['Service', pv], ['N° de suivi', String(trackingNumber)], ['Montant déclaré', money(Number(expectedAmount), cur)], ['Pays expéditeur', String(senderCountry || '')], ['Province', String(claimProvince || '')], ['Client', String(un.rows[0]?.full_name || '')]] });
       notifyCustomer(Number(userId), {
         subject: `Réclamation ${pv} reçue — N° ${trackingNumber}`,
         inApp: `Votre réclamation ${pv} (n° ${trackingNumber}) a bien été reçue. Elle sera traitée par l’agent de votre province.`,

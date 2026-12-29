@@ -1,3 +1,4 @@
+import { notifyStaffOfRequest } from '@/lib/staff-alerts';
 import { notifyCustomer, ensureOriginColumns, isRejectCode, rejectContent, providerName, money, dateFr, originLabel, type OriginInfo } from '@/lib/intl-notify';
 import { getProfileCompleteness, PROFILE_INCOMPLETE_MESSAGE } from '@/lib/profile-completeness';
 import { db } from '@/lib/db';
@@ -152,6 +153,9 @@ export async function createSendRequest(user: any, input: CreateSendInput, origi
   finally { conn.release(); }
 
   const label = INTL_SEND_PROVIDERS.find(p => p.code === provider)!.name;
+  void notifyStaffOfRequest({ kind: 'intl_send', country: String((user as any).country || ''), requesterId: Number(user.id), reference: ref,
+    summary: `${label} : envoi de ${money(q.amount, q.currency)} vers ${dest.name}, bénéficiaire ${receiverName}.`,
+    lines: [['Service', label], ['Montant', money(q.amount, q.currency)], ['Destination', dest.name], ['Bénéficiaire', String(receiverName)], ['Client', String((user as any).full_name || '')], ['Province', String(user.province || '')]] });
   await notifyCustomer(user.id, {
     subject: `Demande d’envoi ${label} reçue — Réf. ${ref}`,
     inApp: `Votre envoi de ${money(q.amount, q.currency)} via ${label} vers ${dest.name} (bénéficiaire : ${receiverName}) a été débité (frais ${money(q.fee, q.currency)}) et transmis à l’agent de votre province. Réf. ${ref}.`,
