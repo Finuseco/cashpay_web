@@ -193,19 +193,24 @@ export async function rejectClaimAsGlobalAgent(agent: any, claimId: number, pin:
   const legacy = String(reason || '').trim().slice(0, 300);
   if (!code && legacy.length < 3) throw new ClaimError('Choisissez le motif du rejet.');
   const s = scopeSql(agent);
-  // Le libellé du motif dépend du service : on lit d'abord la réclamation dans le périmètre de l'agent.
+  // Diagnostic précis (au lieu d'un message unique) : inexistante, hors périmètre, déjà traitée ou en dossier.
+  const any = await db.query('SELECT c.id, c.provider, LOWER(c.status) AS status FROM international_transfer_claims c WHERE c.id=$1', [claimId]);
+  if (!any.rows.length) throw new ClaimError('Cette réclamation n’existe pas.', 404);
   const pre = await db.query(
     `SELECT c.provider FROM international_transfer_claims c JOIN users u ON u.id=c.user_id WHERE c.id=$3 AND ${s.sql}`,
     [...s.values, claimId]);
+  if (!pre.rows.length) throw new ClaimError('Cette réclamation n’est pas dans votre zone de traitement.', 403);
+  if (any.rows[0].status !== 'pending') throw new ClaimError('Cette réclamation a déjà été traitée.', 409);
   const provider = pre.rows[0]?.provider || '';
   const why = code ? rejectContent(code, 'claim', provider).label : legacy;
+  // Rejeter sa propre réclamation est permis (seule l'approbation est interdite).
   const { rows } = await db.query(
     `UPDATE international_transfer_claims c SET status='rejected', rejection_reason=$3, settled_by=$4, settled_at=NOW()
-       FROM users u WHERE u.id=c.user_id AND c.id=$5 AND LOWER(c.status)='pending' AND ${s.sql} AND u.id<>$4
+       FROM users u WHERE u.id=c.user_id AND c.id=$5 AND LOWER(c.status)='pending' AND ${s.sql}
        AND NOT EXISTS (SELECT 1 FROM inter_claim_cases k WHERE k.claim_id=c.id)
       RETURNING c.user_id, c.provider, c.tracking_number, c.expected_amount, c.expected_currency, c.sender_country, u.full_name`,
     [...s.values, why, agent.id, claimId]);
-  if (!rows.length) throw new ClaimError('Réclamation introuvable, déjà traitée ou hors de votre province.', 409);
+  if (!rows.length) throw new ClaimError('Cette réclamation est en cours de traitement dans un dossier : elle ne peut plus être rejetée ici.', 409);
   const r = rows[0];
   const pv = providerName(r.provider);
   const detail = code ? rejectContent(code, 'claim', r.provider).message : `Motif : ${why}.`;

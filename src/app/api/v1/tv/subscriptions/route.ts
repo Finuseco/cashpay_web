@@ -36,13 +36,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const security = await validateApiSignature(request);
-
-  if (!security.isValid) {
-    return NextResponse.json(
-      { success: false, error: security.error },
-      { status: 401 }
-    );
+  // L'application Android n'envoie pas les en-têtes de signature du site web : sans eux, la session
+  // authentifiée et le PIN suffisent (comme pour les autres paiements). Si les en-têtes sont présents, ils sont vérifiés.
+  if (request.headers.get('X-CashPay-Signature')) {
+    const security = await validateApiSignature(request);
+    if (!security.isValid) {
+      return NextResponse.json(
+        { success: false, error: 'Votre session a expiré. Veuillez vous reconnecter.' },
+        { status: 401 }
+      );
+    }
   }
 
   const user = await getAuthenticatedUser();
