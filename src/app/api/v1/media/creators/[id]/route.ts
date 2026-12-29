@@ -1,6 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {db} from '@/lib/db';
 import {getAuthenticatedUser} from '@/lib/actions/user.actions';
+import {notifyProfileView} from '@/lib/follower-notify';
 export const dynamic='force-dynamic';
 const publicUrl=(value:string|null)=>value?.startsWith('/')?`https://app.cashpay-all.com${value}`:value;
 export async function GET(request:NextRequest,{params}:{params:{id:string}}){
@@ -31,6 +32,7 @@ export async function GET(request:NextRequest,{params}:{params:{id:string}}){
    AND (($2='original' AND s.source_media_id IS NULL) OR ($2='used' AND s.source_media_id IS NOT NULL))
    ORDER BY m.created_at DESC,m.id DESC LIMIT $3 OFFSET $4`,[id,section,limit+1,offset]);
   const u=rows[0];
+  if(viewer?.id&&Number(viewer.id)!==Number(u.id)&&Number(request.nextUrl.searchParams.get('offset')||0)===0&&section==='original')void notifyProfileView(Number(u.id),Number(viewer.id));
   return NextResponse.json({success:true,creator:{id:Number(u.id),name:u.full_name,avatarUrl:publicUrl(u.profile_photo)},stats:{followers:u.followers,following:u.following,videos:u.videos,media:u.media,likes:u.likes},isFollowing:u.is_following,
    sounds:sounds.slice(0,limit).map(sound=>({...sound,authorAvatar:publicUrl(sound.authorAvatar)})),pagination:{offset,limit,hasMore:sounds.length>limit}},{headers:{'Cache-Control':'private, no-store'}});
  }catch(error){console.error('[OnChat creator media]',error);return NextResponse.json({success:false,error:'Profil média indisponible. Vérifiez la configuration des abonnements et du catalogue audio.'},{status:503});}

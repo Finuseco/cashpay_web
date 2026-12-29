@@ -1,3 +1,4 @@
+import { notifyVideoActivity } from '@/lib/follower-notify';
 import {validatedLocation} from '@/lib/chat-location';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -263,6 +264,7 @@ export async function POST(
         attachmentMetadata
       );
 
+      if (metadata.shareKind === 'video' && Number(metadata.shareMediaId) > 0) void notifyVideoActivity(Number(metadata.shareMediaId), Number(user.id), 'share');
       return NextResponse.json(
         {
           success: true,

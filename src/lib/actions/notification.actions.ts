@@ -40,7 +40,7 @@ export async function createNotification(
     userId: number, 
     title: string, 
     description: string,
-    type: 'new_message' | 'missed_audio_call' | 'missed_video_call' | 'meeting_invite' | 'general' | 'game_invite' | 'pos_sale' | 'new_follower' | 'video_like' | 'video_comment' | 'photo_like' = 'general',
+    type: 'new_message' | 'missed_audio_call' | 'missed_video_call' | 'meeting_invite' | 'general' | 'game_invite' | 'pos_sale' | 'new_follower' | 'video_like' | 'video_comment' | 'photo_like' | 'video_save' | 'video_share' | 'profile_view' = 'general',
     metadata?: Record<string, any>
 ): Promise<void> {
     try {
@@ -55,7 +55,9 @@ export async function createNotification(
             link = `/agent/history`;
         } else if (type === 'new_follower' && metadata?.followerId) {
             link = `/agent/sellers/${metadata.followerId}`;
-        } else if ((type === 'video_like' || type === 'video_comment' || type === 'photo_like') && metadata?.mediaId) {
+        } else if (type === 'profile_view') {
+            link = 'onchat-profile';
+        } else if ((type === 'video_like' || type === 'video_comment' || type === 'photo_like' || type === 'video_save' || type === 'video_share') && metadata?.mediaId) {
             link = `onchat-media:${metadata.mediaId}`;
         }
 
