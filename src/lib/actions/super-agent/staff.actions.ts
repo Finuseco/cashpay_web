@@ -269,7 +269,7 @@ export async function processTvSubscription(args: { requestId: number; adminId: 
         if (!request || request.status !== 'pending') throw new Error('Demande inexistante ou déjà traitée.');
         await assertManagedUser(args.adminId, request.user_id, connection);
         if (args.action === 'reject') {
-            const { rows: payments } = await connection.query("SELECT * FROM transactions WHERE id = $1 AND sender_id = $2 AND type_code = 'TV' AND status = 'Completed' FOR UPDATE", [request.transaction_id, request.user_id]);
+            const { rows: payments } = await connection.query("SELECT * FROM transactions WHERE id = $1 AND sender_id = $2 AND type_code = 'TV' AND LOWER(status::text) = 'completed' FOR UPDATE", [request.transaction_id, request.user_id]);
             const payment = payments[0];
             if (!payment) throw new Error('Paiement original confirmé introuvable ou déjà remboursé.');
             const amount = Number(payment.amount) + Number(payment.fee || 0);
@@ -288,7 +288,7 @@ export async function processTvSubscription(args: { requestId: number; adminId: 
         }
         if (args.action !== 'activate') throw new Error('Action inconnue.');
         const reference = (args.providerReference?.trim() || '').slice(0, 200) || 'Validé par l’administration';
-        const { rows: payments } = await connection.query("SELECT id FROM transactions WHERE id = $1 AND sender_id = $2 AND status = 'Completed'", [request.transaction_id, request.user_id]);
+        const { rows: payments } = await connection.query("SELECT id FROM transactions WHERE id = $1 AND sender_id = $2 AND LOWER(status::text) = 'completed'", [request.transaction_id, request.user_id]);
         if (!payments.length) throw new Error('Paiement confirmé introuvable.');
         await connection.query("UPDATE subscriptions SET status = 'active' WHERE id = $1", [args.requestId]);
         await connection.query("INSERT INTO notifications(user_id,title,description,type,link,is_read) VALUES($1,'Abonnement TV activé',$2,'general','/tv-subscription',FALSE)",[request.user_id,`Demande #${request.id} activée. Confirmation fournisseur : ${reference}`]);

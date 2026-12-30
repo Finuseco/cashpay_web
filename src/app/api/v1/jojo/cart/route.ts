@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserCart, updateUserCart } from '@/lib/actions/shopping.actions';
 import { getProductById } from '@/lib/actions/shopping.actions';
+import { currentPrice } from '@/lib/utils';
 import { requireJojoUser, jojoFail, blockedSellerIds, SELLER_BLOCKED_MSG } from '@/lib/jojo-mobile';
 
 export const dynamic = 'force-dynamic';
@@ -10,7 +11,9 @@ function mapCart(items: any[]) {
     id: String(c.id),
     name: c.name,
     image: c.image || null,
-    price: Number(c.sellingPrice || 0),
+    // Prix unitaire automatiquement ramené au palier promotionnel selon la quantité du panier.
+    price: currentPrice(c, Number(c.quantity || 0)),
+    basePrice: Number(c.sellingPrice || 0),
     currency: c.currency || 'USD',
     quantity: Number(c.quantity || 0),
     sellerName: c.seller?.name || null,

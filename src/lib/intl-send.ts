@@ -304,7 +304,7 @@ export async function rejectSend(agent: any, id: number, pin: string, reason: st
 /** Vue administrateur : toutes les demandes d'envoi (tous pays), filtrées par statut. */
 export async function listSendsForAdmin(status: string, page = 0) {
   await ensureIntlSendTable();
-  const st = ['pending', 'approved', 'rejected', 'all'].includes(status) ? status : 'pending';
+  const st = ({ active: 'approved', cancelled: 'rejected' } as Record<string, string>)[status] || (['pending', 'approved', 'rejected', 'all'].includes(status) ? status : 'pending');
   const { rows } = await db.query(
     `SELECT s.*, u.full_name, u.phone AS sender_phone, u.id_wallet FROM intl_send_requests s JOIN users u ON u.id = s.user_id
       WHERE ($1='all' OR s.status=$1) ORDER BY s.id DESC LIMIT 51 OFFSET $2`, [st, Math.max(0, page) * 50]);

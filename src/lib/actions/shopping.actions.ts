@@ -27,7 +27,7 @@ const safeParse = (val: any, fallback: any) => {
 /**
  * Récupère les produits publics.
  */
-export async function getPublicProducts(opts: { includeInactiveSellers?: boolean } = {}): Promise<Product[]> {
+export async function getPublicProducts(opts: { includeInactiveSellers?: boolean; includeOutOfStock?: boolean } = {}): Promise<Product[]> {
     try {
         const subCond = opts.includeInactiveSellers ? '' : "AND (subs.status = 'active' OR u.role = 'Admin')";
         const { rows } = await db.query(`
@@ -45,10 +45,10 @@ export async function getPublicProducts(opts: { includeInactiveSellers?: boolean
             FROM products p
             LEFT JOIN boutiques b ON p.boutique_id = b.id
             JOIN users u ON p.agent_id = u.id
-            LEFT JOIN agent_subscriptions subs ON u.id = subs.user_id
+            LEFT JOIN LATERAL (SELECT s2.status, s2.current_period_end FROM agent_subscriptions s2 WHERE s2.user_id = u.id ORDER BY s2.current_period_end DESC NULLS LAST LIMIT 1) subs ON true
             WHERE p.is_public = true 
-              AND p.stock > 0 
-              AND u.status = 'Active'
+              ${opts.includeOutOfStock ? '' : 'AND p.stock > 0'} 
+              AND LOWER(u.status::text) = 'active'
               ${subCond}
             ORDER BY p.created_at DESC
         `);
@@ -897,9 +897,9 @@ export async function confirmOrderReception(orderId: string): Promise<{ success:
 export async function getUserWishlist(userId: number): Promise<Product[]> {
     try {
         const { rows } = await db.query(`
-            SELECT p.*, b.name as "boutiqueName", u.full_name as "sellerName", u.id as "sellerId"
-                COALESCE((SELECT COUNT(DISTINCT o.id) FROM orders o JOIN order_items oi ON oi.order_id = o.id WHERE oi.product_id = p.id AND o.status = $$delivered$$), 0) as "orderCount",
-                COALESCE((SELECT COUNT(*) FROM product_comments pc WHERE pc.product_id = p.id), 0) as "commentCount",
+            SELECT p.*, b.name as "boutiqueName", u.full_name as "sellerName", u.id as "sellerId",
+                COALESCE((SELECT COUNT(DISTINCT o.id) FROM orders o JOIN order_items oi ON oi.order_id = o.id WHERE oi.product_id = p.id AND o.status = 'delivered'), 0) as "orderCount",
+                COALESCE((SELECT COUNT(*) FROM product_comments pc WHERE pc.product_id = p.id), 0) as "commentCount"
             FROM wishlist_items wi
             JOIN wishlists w ON wi.wishlist_id = w.id
             JOIN products p ON wi.product_id = p.id
@@ -936,6 +936,7 @@ export async function getUserWishlist(userId: number): Promise<Product[]> {
             }
         });
     } catch (error) {
+        console.error('[getUserWishlist]', error);
         return [];
     }
 }

@@ -25,6 +25,10 @@ export const SETTINGS_CATALOG: SettingDef[] = [
   S('Cartes (Fyatu)', 'CARD_MIRROR_MIN_STEP', 'Écart minimal (miroir)', false),
   S('Cartes (Fyatu)', 'CARD_TERMINAL_PROVIDER', 'Fournisseur terminal carte', false),
   S('Cartes (Fyatu)', 'CARD_TERMINAL_FEE_PERCENT', 'Frais terminal carte (%)', false),
+  // Wave (paiements sortants)
+  S('Wave', 'WAVE_API_KEY', 'Clé API Wave (wave_sn_prod_…)'),
+  S('Wave', 'WAVE_SIGNING_SECRET', 'Secret de signature (wave_sn_AKS_…, si activé sur la clé)'),
+  S('Wave', 'WAVE_COUNTRIES', 'Pays et devises Wave (ex. SN:XOF,CI:XOF)', false, 'Un pays par couple CODE:DEVISE, séparés par des virgules'),
   // Visa / Mastercard
   S('Visa', 'VISA_API_URL', 'Adresse API Visa', false), S('Visa', 'VISA_API_KEY', 'Clé API Visa'),
   S('Visa', 'VISA_VPA_API_USERID', 'VPA identifiant', false), S('Visa', 'VISA_VPA_API_PASSWORD', 'VPA mot de passe'),

@@ -229,10 +229,10 @@ export function currentPrice(product: any, quantity: number): number {
 
     let applicablePromo = null;
     for (const pkg of promotionalPackages) {
-        const minQty = Number(pkg.minQuantity || pkg.min_quantity || 0);
+        const minQty = Number(pkg.quantity || pkg.minQuantity || pkg.min_quantity || 0);
         const promoPrice = Number(pkg.price || 0);
-        if (Number(quantity) >= minQty) {
-            if (!applicablePromo || minQty > Number(applicablePromo.minQuantity || applicablePromo.min_quantity)) {
+        if (minQty > 0 && Number(quantity) >= minQty) {
+            if (!applicablePromo || minQty > Number(applicablePromo.quantity || applicablePromo.minQuantity || applicablePromo.min_quantity)) {
                 applicablePromo = pkg;
             }
         }

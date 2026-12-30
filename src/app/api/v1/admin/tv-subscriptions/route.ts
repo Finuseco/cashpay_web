@@ -23,11 +23,11 @@ export async function GET(request: Request) {
         { status: 400 },
       );
     const { rows } = await db.query(
-      `SELECT s.*,u.full_name,u.id_wallet,u.country,t.currency,t.status AS payment_status FROM subscriptions s JOIN users u ON u.id=s.user_id JOIN transactions t ON t.id=s.transaction_id WHERE ($1='all' OR s.status=$1) ORDER BY s.id DESC LIMIT 51 OFFSET $2`,
+      `SELECT s.*,u.full_name,u.id_wallet,u.country,COALESCE(t.currency,'USD') AS currency,t.status AS payment_status FROM subscriptions s JOIN users u ON u.id=s.user_id LEFT JOIN transactions t ON t.id=s.transaction_id WHERE ($1='all' OR s.status=$1) ORDER BY s.id DESC LIMIT 51 OFFSET $2`,
       [status, Math.floor(page) * 50],
     );
     const history = await db.query(
-      "SELECT e.id,e.action_type AS action,e.detail,e.created_at,u.full_name AS actor_name,u.id_wallet AS actor_wallet FROM super_agent_interventions e JOIN users u ON u.id=e.admin_user_id WHERE e.action_type IN ('TV_ACTIVATION','TV_REFUND') ORDER BY e.id DESC LIMIT 101 OFFSET $1",
+      "SELECT e.id,e.action_type AS action,e.detail,e.created_at,u.full_name AS actor_name,u.id_wallet AS actor_wallet FROM super_agent_interventions e LEFT JOIN users u ON u.id=e.admin_user_id WHERE e.action_type IN ('TV_ACTIVATION','TV_REFUND') ORDER BY e.id DESC LIMIT 101 OFFSET $1",
       [Math.floor(page) * 100],
     );
     return NextResponse.json(
