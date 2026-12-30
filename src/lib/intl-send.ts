@@ -2,7 +2,7 @@ import { notifyStaffOfRequest } from '@/lib/staff-alerts';
 import { notifyCustomer, ensureOriginColumns, isRejectCode, rejectContent, providerName, money, dateFr, originLabel, type OriginInfo } from '@/lib/intl-notify';
 import { getProfileCompleteness, PROFILE_INCOMPLETE_MESSAGE } from '@/lib/profile-completeness';
 import { db } from '@/lib/db';
-import * as bcrypt from 'bcryptjs';
+import { pinMatches } from '@/lib/pin-check';
 import crypto from 'crypto';
 import { calculateTransactionFee } from '@/lib/actions/wallet.actions';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
@@ -82,7 +82,7 @@ export async function quoteSend(user: any, amount: number, currency: string) {
 async function checkPin(userId: number, pin: string) {
   if (!/^\d{4}$/.test(String(pin || ''))) throw new ClaimError('Saisissez votre PIN à 4 chiffres.');
   const { rows } = await db.query('SELECT pin_hash FROM users WHERE id=$1', [userId]);
-  if (!rows[0]?.pin_hash || !(await bcrypt.compare(String(pin), rows[0].pin_hash))) throw new ClaimError('PIN incorrect.', 403);
+  if (!rows[0]?.pin_hash || !(await pinMatches(rows[0].pin_hash, pin))) throw new ClaimError('PIN incorrect.', 403);
 }
 
 async function notify(userId: number, title: string, description: string, email?: string | null, name?: string) {
@@ -298,4 +298,20 @@ export async function rejectSend(agent: any, id: number, pin: string, reason: st
     },
   });
   return { success: true };
+}
+
+
+/** Vue administrateur : toutes les demandes d'envoi (tous pays), filtrées par statut. */
+export async function listSendsForAdmin(status: string, page = 0) {
+  await ensureIntlSendTable();
+  const st = ['pending', 'approved', 'rejected', 'all'].includes(status) ? status : 'pending';
+  const { rows } = await db.query(
+    `SELECT s.*, u.full_name, u.phone AS sender_phone, u.id_wallet FROM intl_send_requests s JOIN users u ON u.id = s.user_id
+      WHERE ($1='all' OR s.status=$1) ORDER BY s.id DESC LIMIT 51 OFFSET $2`, [st, Math.max(0, page) * 50]);
+  return rows;
+}
+
+/** Contexte « agent » d'un administrateur général : aucune restriction de pays ni de province. */
+export function adminAsAgent(u: any) {
+  return { id: u.id, id_wallet: u.id_wallet, full_name: u.full_name, email: u.email, country: u.country, province: null, anyCountry: true };
 }

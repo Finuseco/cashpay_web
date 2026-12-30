@@ -1,3 +1,4 @@
+import { pinMatches } from '@/lib/pin-check';
 
 'use server';
 
@@ -262,7 +263,7 @@ export async function processTvSubscription(args: { requestId: number; adminId: 
         await connection.query('BEGIN');
         await requireSuperAgent(args.adminId, connection);
         const { rows: admins } = await connection.query('SELECT pin_hash FROM users WHERE id = $1', [args.adminId]);
-        if (!admins[0]?.pin_hash || !(await bcrypt.compare(args.pin, admins[0].pin_hash))) throw new Error('PIN incorrect.');
+        if (!admins[0]?.pin_hash || !(await pinMatches(admins[0].pin_hash, args.pin))) throw new Error('PIN incorrect.');
         const { rows } = await connection.query('SELECT * FROM subscriptions WHERE id = $1 FOR UPDATE', [args.requestId]);
         const request = rows[0];
         if (!request || request.status !== 'pending') throw new Error('Demande inexistante ou déjà traitée.');
@@ -282,22 +283,59 @@ export async function processTvSubscription(args: { requestId: number; adminId: 
             await connection.query("INSERT INTO notifications(user_id,title,description,type,link,is_read) VALUES($1,'Abonnement TV rejeté et remboursé',$2,'general','/tv-subscription',FALSE)",[request.user_id,`Demande #${request.id} : ${amount} ${payment.currency} remboursés.`]);
             await logIntervention(args.adminId, request.user_id, 'TV_REFUND', `Abonnement #${request.id}, remboursement ${amount} ${payment.currency}, paiement #${payment.id}`, connection);
             await connection.query('COMMIT');
+            await notifyTvDecision(request, 'reject', { refunded: `${amount} ${payment.currency}`, reason: args.providerReference?.trim() });
             return { success: true, refundedAmount: amount, currency: payment.currency };
         }
         if (args.action !== 'activate') throw new Error('Action inconnue.');
-        const reference = args.providerReference?.trim();
-        if (!reference || reference.length < 4 || reference.length > 200) throw new Error('Référence de confirmation du fournisseur requise.');
+        const reference = (args.providerReference?.trim() || '').slice(0, 200) || 'Validé par l’administration';
         const { rows: payments } = await connection.query("SELECT id FROM transactions WHERE id = $1 AND sender_id = $2 AND status = 'Completed'", [request.transaction_id, request.user_id]);
         if (!payments.length) throw new Error('Paiement confirmé introuvable.');
         await connection.query("UPDATE subscriptions SET status = 'active' WHERE id = $1", [args.requestId]);
         await connection.query("INSERT INTO notifications(user_id,title,description,type,link,is_read) VALUES($1,'Abonnement TV activé',$2,'general','/tv-subscription',FALSE)",[request.user_id,`Demande #${request.id} activée. Confirmation fournisseur : ${reference}`]);
         await logIntervention(args.adminId, request.user_id, 'TV_ACTIVATION', `Abonnement #${args.requestId}, confirmation fournisseur : ${reference}`, connection);
         await connection.query('COMMIT');
+        await notifyTvDecision(request, 'activate', { reference });
         return { success: true };
     } catch (error: any) {
         await connection.query('ROLLBACK');
         return { success: false, error: error.message };
     } finally { connection.release(); }
+}
+
+async function notifyTvDecision(request: any, action: 'activate' | 'reject', o: { reference?: string; refunded?: string; reason?: string }) {
+    try {
+        const { notifyCustomer, money, dateFr, providerName } = await import('@/lib/intl-notify');
+        const { rows } = await db.query('SELECT full_name FROM users WHERE id=$1', [request.user_id]);
+        const pv = providerName(request.operator_name) || request.operator_name || 'Abonnement TV';
+        const card = String(request.smartcard_number || '');
+        const pack = String(request.service_name || '');
+        const amt = money(Number(request.amount), '').trim();
+        const greeting = `Bonjour ${rows[0]?.full_name || ''},`.replace(' ,', ',');
+        if (action === 'activate') {
+            await notifyCustomer(request.user_id, {
+                subject: `Abonnement ${pv} activé — décodeur ${card}`,
+                inApp: `Votre abonnement ${pv}${pack ? ` (${pack})` : ''} est activé sur le décodeur / la carte ${card}.`,
+                sms: `CashPay: votre abonnement ${pv}${pack ? ' ' + pack : ''} est active sur le decodeur ${card}.`,
+                link: '/tv-subscription',
+                mail: { title: `Abonnement ${pv}`, statusLabel: 'Activation confirmée', tone: 'success', provider: request.operator_name, greeting,
+                    intro: `Votre abonnement ${pv} vient d’être activé par notre équipe.`,
+                    rows: [['Opérateur', pv], ['Forfait', pack], ['Décodeur / carte', card], ['Montant', amt], ['Confirmation', o.reference || ''], ['Date', dateFr()], ['Statut', 'Activé']],
+                    note: 'Redémarrez votre décodeur si le renouvellement n’apparaît pas immédiatement.' },
+            });
+        } else {
+            const why = o.reason ? ` Motif : ${o.reason}.` : '';
+            await notifyCustomer(request.user_id, {
+                subject: `Abonnement ${pv} refusé — décodeur ${card}`,
+                inApp: `Votre demande d’abonnement ${pv} pour le décodeur / la carte ${card} n’a pas pu être activée (numéro invalide ou refusé).${why} ${o.refunded || ''} remboursés sur votre compte.`,
+                sms: `CashPay: abonnement ${pv} refuse pour le decodeur ${card}. ${o.refunded || ''} rembourses sur votre compte.`,
+                link: '/tv-subscription',
+                mail: { title: `Abonnement ${pv}`, statusLabel: 'Demande rejetée', tone: 'danger', provider: request.operator_name, greeting,
+                    intro: `Nous n’avons pas pu activer votre abonnement ${pv} : le numéro de décodeur / carte ${card} n’a pas été accepté.`,
+                    rows: [['Opérateur', pv], ['Forfait', pack], ['Décodeur / carte', card], ['Montant remboursé', o.refunded || ''], ['Motif', o.reason || 'Numéro de décodeur invalide ou refusé'], ['Date', dateFr()], ['Statut', 'Rejeté et remboursé']],
+                    note: 'Vérifiez le numéro de votre décodeur puis refaites la demande. Le montant a été recrédité sur votre compte.' },
+            });
+        }
+    } catch (e) { console.error('[tv-decision-notify]', e); }
 }
 
 

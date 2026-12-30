@@ -52,7 +52,7 @@ export async function sendEmail(
     subject: string,
     template: keyof typeof templatePaths,
     data: Record<string, any>,
-    attachments?: Array<{ filename: string; content: Buffer; contentType?: string; cid?: string }>
+    attachments?: Array<{ filename: string; content: Buffer; contentType?: string; cid?: string; contentDisposition?: 'inline' | 'attachment' }>
 ): Promise<EmailResponse> {
   const smtpHost = process.env.SMTP_HOST;
   const smtpPort = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : 587;

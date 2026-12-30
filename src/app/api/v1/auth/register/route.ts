@@ -323,9 +323,14 @@ export async function POST(request: Request) {
         if (action === 'complete') {
             const phone = cleanString(body?.phone);
             const countryCode = cleanString(body?.countryCode);
-            const country = cleanString(body?.country);
+            let country = cleanString(body?.country);
             const accountType = cleanString(body?.account_type);
 
+            // Le nom du pays est toujours celui de la liste officielle du serveur (countries_list), jamais celui envoyé par l'appareil.
+            if (countryCode) {
+                const canon = await db.query('SELECT name FROM countries_list WHERE UPPER(code)=UPPER($1) LIMIT 1', [countryCode]);
+                if (canon.rows[0]?.name) country = canon.rows[0].name;
+            }
             if (!phone || !countryCode || !country) {
                 return NextResponse.json(
                     {

@@ -1,6 +1,7 @@
 import { notifyCustomer, isRejectCode, rejectContent, providerName, money, dateFr, originLabel } from '@/lib/intl-notify';
 import { db } from '@/lib/db';
 import * as bcrypt from 'bcryptjs';
+import { pinMatches } from '@/lib/pin-check';
 import crypto from 'crypto';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 import { isGlobalAgentRole } from '@/lib/roles';
@@ -66,7 +67,7 @@ export async function listClaimsForGlobalAgent(agent: any, status: string) {
 async function checkPin(agentId: number, pin: string) {
   if (!/^\d{4}$/.test(String(pin || ''))) throw new ClaimError('Saisissez votre PIN à 4 chiffres.');
   const { rows } = await db.query('SELECT pin_hash FROM users WHERE id=$1', [agentId]);
-  if (!rows[0]?.pin_hash || !(await bcrypt.compare(String(pin), rows[0].pin_hash))) throw new ClaimError('PIN incorrect.', 403);
+  if (!rows[0]?.pin_hash || !(await pinMatches(rows[0].pin_hash, pin))) throw new ClaimError('PIN incorrect.', 403);
 }
 
 async function notify(userId: number, title: string, description: string, email?: string | null, name?: string) {

@@ -125,6 +125,9 @@ export interface MailSpec {
   note?: string;
   origin?: OriginInfo | null;
   footerHint?: string;
+  /** Texte du bandeau d'en-tête (ex. « Abonnement Canal+ »). Par défaut déduit de l'opérateur. */
+  heroTitle?: string;
+  heroSub?: string;
 }
 
 const esc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -133,7 +136,7 @@ export async function buildProMail(spec: MailSpec): Promise<{ html: string; atta
   const attachments: Att[] = [];
   const addImg = async (cid: string, file: string[], name: string) => {
     const buf = await readPublic(...file);
-    if (buf) { attachments.push({ filename: name, content: buf, contentType: name.endsWith('.jpg') ? 'image/jpeg' : 'image/png', cid }); return true; }
+    if (buf) { attachments.push({ filename: name, content: buf, contentType: name.endsWith('.jpg') ? 'image/jpeg' : 'image/png', cid, contentDisposition: 'inline' } as any); return true; }
     return false;
   };
   const hasLogo = await addImg('cashpay-logo', ['logos', 'logo.png'], 'cashpay.png');
@@ -148,24 +151,28 @@ export async function buildProMail(spec: MailSpec): Promise<{ html: string; atta
   }
   const hasSig = await addImg('signature', ['email', 'signature.png'], 'signature.png');
 
+  const heroTitle = spec.heroTitle || (pk && isTv ? `Abonnement ${providerName(spec.provider || '')}` : spec.provider ? providerName(spec.provider) : spec.title);
   const tone = { success: '#15803d', danger: '#b91c1c', info: '#7a22d4' }[spec.tone];
   const toneBg = { success: '#ecfdf3', danger: '#fef2f2', info: '#f4ecfd' }[spec.tone];
   const rows = (spec.rows || []).filter(r => r[1] !== '' && r[1] != null).map(([k, v], i) =>
     `<tr style="background:${i % 2 ? '#ffffff' : '#faf7fd'}"><td style="padding:10px 14px;font-size:13px;color:#6b5a82;width:42%;border-bottom:1px solid #eee6f6">${esc(k)}</td><td style="padding:10px 14px;font-size:14px;color:#190a28;font-weight:600;border-bottom:1px solid #eee6f6">${esc(v)}</td></tr>`).join('');
   const logos = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>
-      <td align="left" style="padding:0">${hasLogo ? '<span style="display:inline-block;background:#ffffff;border-radius:10px;padding:10px 14px"><img src="cid:cashpay-logo" alt="CashPay" height="34" style="display:block;height:34px;width:auto"></span>' : ''}</td>
-      <td align="right" style="padding:0">${hasProv ? `<span style="display:inline-block;background:#ffffff;border-radius:10px;padding:10px 14px"><img src="cid:provider-logo" alt="${esc(providerName(spec.provider || ''))}" height="34" style="display:block;height:34px;width:auto"></span>` : ''}</td>
+      <td align="left" style="padding:0">${hasLogo ? '<span style="display:inline-block;background:#ffffff;border-radius:10px;padding:8px 12px"><img src="cid:cashpay-logo" alt="CashPay" height="30" style="display:block;height:30px;width:auto;border:0"></span>' : ''}</td>
+      <td align="right" style="padding:0">${hasProv ? `<span style="display:inline-block;background:#ffffff;border-radius:10px;padding:8px 12px"><img src="cid:provider-logo" alt="${esc(providerName(spec.provider || ''))}" height="30" style="display:block;height:30px;width:auto;border:0"></span>` : ''}</td>
     </tr></table>`;
   const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(spec.title)}</title></head>
 <body style="margin:0;padding:0;background:#f1eaf8;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#2b2140">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f1eaf8"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="max-width:640px;width:100%;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e3d7f1">
-  ${hasBg
-    ? '<tr><td style="padding:0;line-height:0;font-size:0"><img src="cid:header-bg" alt="CashPay" width="640" style="display:block;width:100%;max-width:640px;height:auto;border:0"></td></tr>'
-    : `<tr><td style="background:#190a28;background-image:linear-gradient(135deg,#190a28,#4b1a8a 70%,#7a22d4);padding:26px 28px 40px" bgcolor="#190a28">${logos}</td></tr>`}
-  <tr><td style="padding:0 28px"><div style="margin-top:${hasBg ? 18 : -22}px;background:${toneBg};border:1px solid ${tone};border-radius:12px;padding:14px 18px">
-      <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:${tone};font-weight:700">${esc(spec.statusLabel)}</div>
-      <div style="font-size:20px;font-weight:700;color:#190a28;margin-top:3px">${esc(spec.title)}</div></div></td></tr>
+  <tr><td ${hasBg ? 'background="cid:header-bg"' : ''} bgcolor="#190a28" style="background-color:#190a28;${hasBg ? 'background-image:url(cid:header-bg);background-size:cover;background-position:center;' : 'background-image:linear-gradient(135deg,#190a28,#4b1a8a 70%,#7a22d4);'}padding:0">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:rgba(25,10,40,0.55)"><tr><td style="padding:22px 28px 0">${logos}</td></tr>
+      <tr><td style="padding:34px 28px 36px" align="left">
+        <div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#d9c2f5;font-weight:700">${esc(spec.heroSub || spec.statusLabel)}</div>
+        <div style="font-size:30px;line-height:1.2;font-weight:800;color:#ffffff;margin-top:8px;text-shadow:0 2px 8px rgba(0,0,0,.45)">${esc(heroTitle)}</div>
+        <div style="margin-top:14px"><span style="display:inline-block;background:${tone};color:#ffffff;border-radius:999px;padding:6px 16px;font-size:12px;font-weight:700;letter-spacing:.5px">${esc(spec.statusLabel)}</span></div>
+      </td></tr></table></td></tr>
+  <tr><td style="padding:22px 28px 0"><div style="background:${toneBg};border-left:5px solid ${tone};border-radius:8px;padding:12px 18px">
+      <div style="font-size:18px;font-weight:700;color:#190a28">${esc(spec.title)}</div></div></td></tr>
   <tr><td style="padding:22px 28px 6px;font-size:15px;line-height:1.65">
       <p style="margin:0 0 12px">${esc(spec.greeting)}</p>
       <p style="margin:0 0 4px">${esc(spec.intro)}</p></td></tr>
