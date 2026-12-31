@@ -91,6 +91,8 @@ export async function decideOrganizer(adminId: number, id: number, action: 'appr
 
 const esc = (s: string) => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
 const base = () => (process.env.NEXT_PUBLIC_APP_URL || 'https://app.cashpay-all.com').replace(/\/$/, '');
+/** Date seule (AAAA-MM-JJ) sans décalage de fuseau : pg renvoie les colonnes DATE à minuit local. */
+export const dateOnly = (v: any): string => v instanceof Date ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}` : String(v || '').slice(0, 10);
 export const absoluteImage = (p?: string | null) => !p ? null : /^https?:/i.test(p) ? p : `${base()}${p.startsWith('/') ? '' : '/'}${p}`;
 
 export function promoHtml(e: { id: number; name: string; description: string; date: Date; time?: string; location?: string; image?: string | null; organizer: string; from?: number | null; currency: string }) {
@@ -146,7 +148,7 @@ export async function listFeedEvents(limit: number) {
   return rows.map((r: any) => ({
     eventId: String(r.id), title: r.name, description: r.description || '', imageUrl: absoluteImage(r.image_url),
     eventType: r.onchat_meeting_id ? 'onchat' : (r.event_type || 'live'),
-    date: new Date(r.event_date).toISOString().slice(0, 10), time: r.event_time ? String(r.event_time).slice(0, 5) : null,
+    date: dateOnly(r.event_date), time: r.event_time ? String(r.event_time).slice(0, 5) : null,
     location: r.location || null, organizerName: r.organizerName || null, currency: r.currency || 'USD', eventUrl: `/events/${r.id}`,
     ticketTypes: tt.filter((t: any) => t.event_id === r.id).map((t: any) => ({ id: t.id, type: t.type_name, price: Number(t.price || 0), currency: r.currency || 'USD', quantity: Number(t.quantity_total || 0), sold: Number(t.quantity_sold || 0) })),
   }));

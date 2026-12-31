@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
-import { isApprovedOrganizer, absoluteImage } from '@/lib/event-organizers';
+import { isApprovedOrganizer, absoluteImage, dateOnly } from '@/lib/event-organizers';
 export const dynamic = 'force-dynamic';
 
 /** Événements de l'organisateur avec ventes, entrées validées et recettes. */
@@ -18,7 +18,7 @@ export async function GET() {
         (SELECT MAX(created_at) FROM event_promotions p WHERE p.event_id=e.id) AS "lastPromo"
       FROM events e WHERE e.owner_user_id=$1 ORDER BY e.event_date DESC, e.id DESC`, [user.id]);
     return NextResponse.json({ success: true, events: rows.map(r => ({
-      id: String(r.id), title: r.name, description: r.description || '', location: r.location, date: r.event_date, time: r.event_time,
+      id: String(r.id), title: r.name, description: r.description || '', location: r.location, date: dateOnly(r.event_date), time: r.event_time,
       imageUrl: absoluteImage(r.image_url), currency: r.currency || 'USD', status: r.status, capacity: r.capacity, sold: r.sold, revenue: Number(r.revenue), checked: r.checked, lastPromo: r.lastPromo,
     })) });
   } catch (e) { console.error('[organizer events]', e); return NextResponse.json({ success: false, error: 'Service momentanément indisponible.' }, { status: 500 }); }

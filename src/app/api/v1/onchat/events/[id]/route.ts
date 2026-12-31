@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { absoluteImage } from '@/lib/event-organizers';
+import { absoluteImage, dateOnly } from '@/lib/event-organizers';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 
@@ -59,7 +59,7 @@ export async function GET(
                 title: event.name,
                 description: event.description || '',
                 imageUrl: absoluteImage(event.image_url),
-                date: event.event_date,
+                date: dateOnly(event.event_date),
                 time: event.event_time || null,
                 location: event.location || null,
                 currency: event.currency || 'USD',
