@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { absoluteImage } from '@/lib/event-organizers';
 import { getEvents } from '@/lib/actions/event.actions';
 
 export const dynamic = 'force-dynamic';
@@ -48,9 +49,8 @@ export async function GET(request: Request) {
           title: event.name,
           description: event.description || '',
 
-          imageUrl:
-            event.imageUrl ||
-            'https://placehold.co/800x500.png',
+          imageUrl: absoluteImage(event.imageUrl),
+          eventType: event.eventType || 'live',
 
           date: event.date,
           time: event.time || null,

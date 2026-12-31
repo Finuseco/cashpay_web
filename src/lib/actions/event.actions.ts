@@ -9,6 +9,7 @@ import { getAuthenticatedUser } from './user.actions';
 import { createTransaction } from './transaction.actions';
 import { countryToCode } from '../utils';
 import crypto from 'crypto';
+import { isApprovedOrganizer } from '@/lib/event-organizers';
 import { buyEventTickets } from '@/lib/ticket-purchase';
 
 interface CreateEventData {
@@ -27,6 +28,10 @@ export async function createEvent(eventData: CreateEventData): Promise<{ success
     const user = await getAuthenticatedUser();
     if (!user) {
         return { success: false, error: "Vous devez être connecté pour créer un événement." };
+    }
+
+    if (!(await isApprovedOrganizer(user))) {
+        return { success: false, error: "Votre espace organisateur n’est pas encore activé. Faites une demande depuis la billetterie de l’application." };
     }
 
     const connection = await db.getConnection();

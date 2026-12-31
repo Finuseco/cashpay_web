@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { absoluteImage } from '@/lib/event-organizers';
 import { db } from '@/lib/db';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
 
@@ -59,7 +60,7 @@ export async function GET() {
                     date: r.eventDate,
                     time: r.eventTime || null,
                     location: r.eventLocation || null,
-                    imageUrl: r.eventImageUrl || null,
+                    imageUrl: absoluteImage(r.eventImageUrl),
                     currency: r.eventCurrency || 'USD',
                     type: r.onchat_meeting_id ? 'onchat' : r.eventType || 'live',
                     organizerName: r.organizerName || null,
