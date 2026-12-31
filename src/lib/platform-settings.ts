@@ -101,7 +101,8 @@ export const SETTINGS_CATALOG: SettingDef[] = [
   S('Intelligence artificielle', 'GEMINI_API_KEY', 'Gemini clé API'), S('Intelligence artificielle', 'FLUX_API_KEY', 'Flux clé API'),
   S('Intelligence artificielle', 'ONCHAT_EDITOR_MODEL', 'Modèle de l’éditeur OnChat', false),
   S('Connexion Google', 'GOOGLE_CLIENT_ID', 'Client ID', false), S('Connexion Google', 'GOOGLE_CLIENT_SECRET', 'Client secret'),
-  S('Connexion Google', 'GOOGLE_MOBILE_CLIENT_IDS', 'Client IDs mobiles', false),
+  S('Connexion Google', 'GOOGLE_WEB_CLIENT_ID', 'Client ID Web (connexion Google de l’application mobile)', false),
+  S('Connexion Google', 'GOOGLE_MOBILE_CLIENT_IDS', 'Client IDs mobiles (facultatif, séparés par des virgules)', false),
   // Services partenaires
   S('Services partenaires', 'REGIDESO_API_URL', 'Regideso adresse', false), S('Services partenaires', 'REGIDESO_API_TOKEN', 'Regideso jeton'),
   S('Services partenaires', 'REGIDESO_MPESA_SHORTCODE', 'Regideso shortcode M-Pesa', false),

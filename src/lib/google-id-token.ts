@@ -7,7 +7,7 @@
 export type GoogleIdentity = { sub: string; email: string | null; emailVerified: boolean; name: string | null };
 
 export async function verifyGoogleIdToken(idToken: string): Promise<GoogleIdentity> {
-  const allowed = String(process.env.GOOGLE_MOBILE_CLIENT_IDS || "")
+  const allowed = [process.env.GOOGLE_WEB_CLIENT_ID, process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_MOBILE_CLIENT_IDS].join(",")
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
