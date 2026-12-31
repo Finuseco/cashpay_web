@@ -129,3 +129,25 @@ export async function sendPromotion(eventId: number, userId: number) {
   })().catch(err => console.error('[event promo]', err));
   return { recipients: users.length };
 }
+
+/** Événements à venir pour le fil de l'application : requête directe, tolérante (casse du statut, fuseau de Kinshasa), erreurs journalisées. */
+export async function listFeedEvents(limit: number) {
+  const { rows } = await db.query(`
+    SELECT e.id, e.name, e.description, e.event_date, e.event_time, e.location, e.currency, e.image_url, e.event_type, e.onchat_meeting_id,
+           u.full_name AS "organizerName"
+    FROM events e JOIN users u ON u.id = e.owner_user_id
+    WHERE LOWER(e.status::text) IN ('active','published','open')
+      AND e.event_date >= (NOW() AT TIME ZONE 'Africa/Kinshasa')::date
+    ORDER BY e.event_date ASC, e.event_time ASC NULLS LAST, e.id DESC
+    LIMIT $1`, [limit]);
+  if (!rows.length) return [];
+  const ids = rows.map((r: any) => r.id);
+  const { rows: tt } = await db.query('SELECT id, event_id, type_name, price, quantity_total, quantity_sold FROM event_ticket_types WHERE event_id = ANY($1::int[]) ORDER BY id', [ids]);
+  return rows.map((r: any) => ({
+    eventId: String(r.id), title: r.name, description: r.description || '', imageUrl: absoluteImage(r.image_url),
+    eventType: r.onchat_meeting_id ? 'onchat' : (r.event_type || 'live'),
+    date: new Date(r.event_date).toISOString().slice(0, 10), time: r.event_time ? String(r.event_time).slice(0, 5) : null,
+    location: r.location || null, organizerName: r.organizerName || null, currency: r.currency || 'USD', eventUrl: `/events/${r.id}`,
+    ticketTypes: tt.filter((t: any) => t.event_id === r.id).map((t: any) => ({ id: t.id, type: t.type_name, price: Number(t.price || 0), currency: r.currency || 'USD', quantity: Number(t.quantity_total || 0), sold: Number(t.quantity_sold || 0) })),
+  }));
+}

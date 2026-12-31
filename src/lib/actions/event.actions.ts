@@ -165,7 +165,7 @@ export async function getEventsForOrganizer(userId: number): Promise<Event[]> {
     } catch (e) { return []; }
 }
 
-export async function validateTicket(eventId: string, ticketCode: string): Promise<{ success: boolean; message: string; ticket?: { ownerName: string; ticketType: string; }; }> {
+export async function validateTicket(eventId: string, ticketCode: string): Promise<{ success: boolean; message: string; alreadyUsed?: boolean; ticket?: { ownerName: string; ticketType: string; usedAt?: string | null }; }> {
     const user = await getAuthenticatedUser();
     if (!user) return { success: false, message: "Accès non autorisé." };
     try {
@@ -178,11 +178,11 @@ export async function validateTicket(eventId: string, ticketCode: string): Promi
             WHERE t.ticket_code = $1`, [ticketCode]);
         if (rows.length === 0) return { success: false, message: "Billet non trouvé." };
         const t = rows[0];
-        if (t.organizer_id !== user.id) return { success: false, message: "Accès refusé." };
+        if (Number(t.organizer_id) !== Number(user.id) && user.role !== 'Admin') return { success: false, message: "Accès refusé." };
         if (t.event_id.toString() !== eventId) return { success: false, message: "Billet invalide pour cet événement." };
-        if (t.status !== 'valid') return { success: false, message: 'Billet déjà utilisé ou invalide.' };
+        if (t.status !== 'valid') return { success: false, alreadyUsed: true, message: t.status === 'used' ? 'Billet déjà utilisé.' : 'Billet invalide.', ticket: { ownerName: t.owner_name, ticketType: t.ticket_type, usedAt: t.validation_time ? new Date(t.validation_time).toISOString() : null } };
         const updated = await db.query("UPDATE tickets SET status = 'used', validation_time = NOW() WHERE id = $1 AND status = 'valid' RETURNING id", [t.id]);
-        if (!updated.rows.length) return { success: false, message: 'Billet déjà validé.' };
+        if (!updated.rows.length) return { success: false, alreadyUsed: true, message: "Billet déjà utilisé.", ticket: { ownerName: t.owner_name, ticketType: t.ticket_type } };
         return { success: true, message: "Billet validé.", ticket: { ownerName: t.owner_name, ticketType: t.ticket_type } };
     } catch (e) { return { success: false, message: 'Erreur.' }; }
 }
