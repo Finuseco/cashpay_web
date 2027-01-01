@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import dns from 'dns/promises';
 import net from 'net';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
+import { db } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,46 @@ function youtubeId(u: URL): string | null {
   return null;
 }
 
+
+const BASE = 'https://app.cashpay-all.com';
+const abs = (v?: string | null) => (v ? (/^https?:\/\//i.test(v) ? v : BASE + (v.startsWith('/') ? v : '/' + v)) : null);
+const firstImage = (raw: any): string | null => {
+  try { const a = typeof raw === 'string' ? JSON.parse(raw) : raw; return Array.isArray(a) && a[0] ? String(a[0]) : null; } catch { return null; }
+};
+
+/** Liens de notre propre plateforme : lus directement en base (produit JoJo, vidéo OnChat, publication MonPays). */
+async function internalPreview(u: URL) {
+  const host = u.hostname.replace(/^www\./, '');
+  if (!/(^|\.)cashpay-all\.com$/i.test(host)) return null;
+  let m = u.pathname.match(/^\/shopping\/(\d+)\/?$/);
+  if (m) {
+    const { rows } = await db.query('SELECT id, name, description, images, selling_price FROM products WHERE id=$1', [m[1]]);
+    const r = rows[0];
+    if (!r) return null;
+    return { kind: 'product', productId: String(r.id), title: r.name, description: String(r.description || '').slice(0, 200), image: abs(firstImage(r.images)), price: parseFloat(r.selling_price), currency: 'USD', site: 'JoJo Shopping' };
+  }
+  m = u.pathname.match(/^\/onchat\/videos\/(\d+)\/?$/);
+  if (m) {
+    const { rows } = await db.query('SELECT m.id, m.file_url, m.file_path, m.thumbnail_url, m.file_name, u.full_name FROM media m LEFT JOIN users u ON m.owner_type=\'user\' AND u.id=m.owner_id WHERE m.id=$1', [m[1]]);
+    const r = rows[0];
+    if (!r) return null;
+    return { kind: 'video', title: r.full_name ? `Vidéo de ${r.full_name}` : 'Vidéo OnChat', image: abs(r.thumbnail_url) || `${BASE}/api/v1/media/videos/${r.id}/thumbnail`, videoUrl: abs(r.file_url || r.file_path), site: 'OnChat' };
+  }
+  m = u.pathname.match(/^\/monpays\/platform\/(\d+)\/?$/);
+  if (m) {
+    const { rows } = await db.query('SELECT p.content, p.media_url, mc.company_name FROM monpays_posts p JOIN monpays_companies mc ON mc.id=p.author_company_id WHERE p.id=$1', [m[1]]);
+    const r = rows[0];
+    if (!r) return null;
+    const media = abs(r.media_url);
+    const isVideo = !!media && /\.(mp4|webm|mov|m4v)(\?|$)/i.test(media);
+    return { kind: isVideo ? 'video' : 'post', title: r.company_name, description: String(r.content || '').slice(0, 200), image: isVideo ? null : media, videoUrl: isVideo ? media : null, site: 'MonPays' };
+  }
+  return null;
+}
+
 /** Aperçu d'un lien partagé dans le chat : titre, image miniature, site (YouTube reconnu). */
+const base0 = (u: URL) => ({ success: true, url: u.toString() });
+
 export async function GET(request: NextRequest) {
   const user = await getAuthenticatedUser();
   if (!user?.id) return NextResponse.json({ success: false, error: 'Authentification requise' }, { status: 401 });
@@ -37,6 +77,7 @@ export async function GET(request: NextRequest) {
     const raw = request.nextUrl.searchParams.get('url') || '';
     const u = new URL(raw);
     if (!['http:', 'https:'].includes(u.protocol)) throw new Error('bad');
+    try { const internal = await internalPreview(u); if (internal) return NextResponse.json({ ...base0(u), ...internal }); } catch (e) { console.error('[link-preview internal]', e); }
     const yt = youtubeId(u);
     const base = { success: true, url: u.toString(), site: u.hostname.replace(/^www\./, '') };
     if (yt) {
