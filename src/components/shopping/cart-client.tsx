@@ -1,5 +1,6 @@
 'use client';
 
+import { LocalPrice } from './local-price';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import type { CartItem, User, Order, ProductVariation, Address } from '@/lib/types';
 import { Button } from '@/components/ui/button';
@@ -130,6 +131,7 @@ const SellerGroup = ({
                                             <p className="font-bold text-base text-primary">
                                                 ${activePrice.toFixed(2)}
                                             </p>
+                                            <LocalPrice amount={activePrice} />
 
                                             {isPromotional && (
                                                 <p className="text-xs text-muted-foreground line-through">
@@ -585,7 +587,7 @@ export function CartClient() {
                                       <div className="flex justify-between"><span>TVA</span><span>${vatAmount.toFixed(2)}</span></div>
                                     <div className="flex justify-between font-bold text-lg pt-2 border-t mt-2 text-primary">
                                         <span>Total</span>
-                                        <span>${total.toFixed(2)}</span>
+                                        <span className="text-right">${total.toFixed(2)}<br /><LocalPrice amount={total} /></span>
                                     </div>
                                 </div>
 
@@ -657,6 +659,7 @@ export function CartClient() {
                         <div>
                             <span className="text-xs text-muted-foreground">Total estimé</span>
                             <p className="text-xl font-bold text-primary">${total.toFixed(2)}</p>
+                            <LocalPrice amount={total} />
                         </div>
                     </div>
                     <Button onClick={handleCheckout} disabled={selectedIds.size === 0} className="rounded-full px-8 h-12 text-lg font-bold shadow-lg" variant="gradient">

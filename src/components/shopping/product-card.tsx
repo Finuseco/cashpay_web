@@ -8,38 +8,13 @@ import type { Product, User, Currency } from '@/lib/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
-import { getExchangeRatesForCountry } from '@/lib/actions/exchange.actions';
+import { useLocalPricing, formatLocal } from './local-price';
 import { countryToCode, currentPrice, cn } from '@/lib/utils';
 import { getUserCurrencies } from '@/lib/actions/currency.actions';
 import { ShieldAlert } from 'lucide-react';
 
 export function ProductCard({ product }: { product: Product }) {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [localRate, setLocalRate] = useState<number | null>(null);
-  const [localCurrency, setLocalCurrency] = useState<Currency | null>(null);
-
-  useEffect(() => {
-    const fetchUserData = async () => {
-      const user = await getAuthenticatedUser();
-      setCurrentUser(user);
-
-      if (user?.country) {
-        const userCountryCode = countryToCode(user.country);
-        if (userCountryCode) {
-            const userCurrencies = await getUserCurrencies(user.id);
-            const local = userCurrencies.find(c => c.code !== 'USD' && c.code !== 'EUR');
-            setLocalCurrency(local || null);
-
-            const rates = await getExchangeRatesForCountry(userCountryCode);
-            const rateObject = rates.find((r) => r.from_currency === product.currency && r.to_currency === local?.code); 
-            if (rateObject) {
-              setLocalRate(rateObject.rate);
-            }
-        }
-      }
-    };
-    fetchUserData();
-  }, [product.currency, product.id]);
+  const pricing = useLocalPricing();
 
   const price = currentPrice(product, 1); // Get base price
   const code = countryToCode(product.countryCode);
@@ -88,10 +63,8 @@ export function ProductCard({ product }: { product: Product }) {
           </div>
           <div className='mt-2'>
             <p className="font-bold text-lg">{product.currency === 'EUR' ? '€' : '$'}{price.toFixed(2)}</p>
-             {localCurrency && localRate && (
-                <p className="text-[10px] text-muted-foreground font-bold">
-                    ≈ {(price * localRate).toLocaleString('fr-FR', { style: 'currency', currency: localCurrency.code, minimumFractionDigits: 0, maximumFractionDigits: 0 })}
-                </p>
+             {formatLocal(price, pricing, product.currency || 'USD') && (
+                <p className="text-[10px] text-muted-foreground font-bold">≈ {formatLocal(price, pricing, product.currency || 'USD')}</p>
             )}
           </div>
         </CardContent>

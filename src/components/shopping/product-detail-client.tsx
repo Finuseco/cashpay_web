@@ -32,7 +32,7 @@ import {
   getPublicProducts, recordProductView
 } from '@/lib/actions/shopping.actions';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
-import { getExchangeRatesForCountry } from '@/lib/actions/exchange.actions';
+import { getLocalPricing } from '@/lib/actions/local-pricing';
 import { getUserCurrencies } from '@/lib/actions/currency.actions';
 import {
   getConversationsForUser,
@@ -358,24 +358,10 @@ export function ProductDetailClient({
       const wishlist = await getUserWishlist(fetchedUser.id);
       setIsFavorite(wishlist.some(item => item.id === product.id));
 
-      const currencies = await getUserCurrencies(fetchedUser.id);
-      const local = currencies.find(c => c.code !== product.currency);
-      setLocalCurrency(local || null);
-
-      const countryCode = fetchedUser.country
-        ? countryToCode(fetchedUser.country)
-        : null;
-
-      if (countryCode && local?.code && product.currency !== local.code) {
-        const rates = await getExchangeRatesForCountry(countryCode);
-        const rate = rates.find(
-          r =>
-            r.from_currency === product.currency &&
-            r.to_currency === local.code
-        );
-
-        setExchangeRate(rate?.rate ?? null);
-      }
+      const pricing = await getLocalPricing();
+      const local = pricing.currency;
+      setLocalCurrency(local ? ({ code: local.code, symbol: local.symbol, name: local.code, balance: '0.00' } as Currency) : null);
+      setExchangeRate(local && local.code !== product.currency ? (pricing.rates[product.currency] ?? null) : null);
     };
 
     load();

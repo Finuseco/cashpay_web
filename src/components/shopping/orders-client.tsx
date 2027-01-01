@@ -1,6 +1,7 @@
 
 'use client';
 
+import { LocalPrice } from './local-price';
 import { useState, useMemo } from 'react';
 import type { Order } from '@/lib/types';
 import { Card, CardContent } from '@/components/ui/card';
@@ -70,7 +71,7 @@ const OrderItem = ({ order, onConfirm }: { order: Order; onConfirm: (orderId: st
                             <p className="text-xs text-muted-foreground mt-1">Réf: {order.reference}</p>
                         </div>
                         <div className="flex justify-between items-end">
-                            <p className="font-bold text-xl text-primary">${order.totalPrice.toFixed(2)}</p>
+                            <div><p className="font-bold text-xl text-primary">${order.totalPrice.toFixed(2)}</p><LocalPrice amount={order.totalPrice} /></div>
                             <p className="text-xs text-muted-foreground bg-zinc-100 px-2 py-0.5 rounded">Qté: {order.quantity}</p>
                         </div>
                     </div>
