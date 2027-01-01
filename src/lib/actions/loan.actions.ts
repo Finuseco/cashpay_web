@@ -553,8 +553,11 @@ export async function approveLoanRequest(loanId: number, adminUserId: number): P
         // pendant une approbation afin de ne jamais bloquer la transaction sur un verrou DDL.
         await connection.query("SET LOCAL lock_timeout = '5000ms'");
         await connection.query("SET LOCAL statement_timeout = '30000ms'");
-        const { rows: loanRows } = await connection.query(`SELECT l.*,to_jsonb(u) AS borrower FROM loans l JOIN users u ON l.user_id=u.id WHERE l.id=$1 AND l.status='pending' FOR UPDATE OF l`, [loanId]);
-        if (!loanRows.length) throw new Error('Demande de prêt non trouvée ou déjà traitée.');
+        const { rows: loanRows } = await connection.query(`SELECT l.*,to_jsonb(u) AS borrower FROM loans l JOIN users u ON l.user_id=u.id WHERE l.id=$1 AND LOWER(l.status::text)='pending' FOR UPDATE OF l`, [loanId]);
+        if (!loanRows.length) {
+            const cur = (await connection.query('SELECT status FROM loans WHERE id=$1', [loanId])).rows[0];
+            throw new Error(cur ? `Ce crédit n’est plus en attente (statut actuel : ${cur.status}).` : 'Crédit introuvable.');
+        }
         const loan = loanRows[0];
         const user: User = loan.borrower as User;
         const fresh=(await connection.query("SELECT role,country,province FROM users WHERE id=$1 AND LOWER(status)='active'",[actor.id])).rows[0];

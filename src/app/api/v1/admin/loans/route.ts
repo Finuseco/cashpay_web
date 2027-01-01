@@ -23,7 +23,7 @@ export async function GET(request: Request) {
               u.full_name,u.id_wallet,u.country,u.province,u.phone,
               a.full_name AS agent_name,a.id_wallet AS agent_wallet
        FROM loans l JOIN users u ON u.id=l.user_id LEFT JOIN users a ON a.id=l.requested_by_agent_id
-       WHERE ($1='all' OR l.status=$1)
+       WHERE ($1='all' OR LOWER(l.status::text)=LOWER($1))
        ORDER BY (l.status='pending') DESC,l.id DESC LIMIT 51 OFFSET $2`,
       [status, page * 50],
     );

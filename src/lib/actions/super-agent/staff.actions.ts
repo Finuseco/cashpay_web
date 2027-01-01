@@ -266,7 +266,8 @@ export async function processTvSubscription(args: { requestId: number; adminId: 
         if (!admins[0]?.pin_hash || !(await pinMatches(admins[0].pin_hash, args.pin))) throw new Error('PIN incorrect.');
         const { rows } = await connection.query('SELECT * FROM subscriptions WHERE id = $1 FOR UPDATE', [args.requestId]);
         const request = rows[0];
-        if (!request || request.status !== 'pending') throw new Error('Demande inexistante ou déjà traitée.');
+        if (!request) throw new Error(`Abonnement #${args.requestId} introuvable.`);
+        if (String(request.status).toLowerCase() !== 'pending') throw new Error(`Cet abonnement n’est plus en attente (statut actuel : ${request.status}).`);
         await assertManagedUser(args.adminId, request.user_id, connection);
         if (args.action === 'reject') {
             const { rows: payments } = await connection.query("SELECT * FROM transactions WHERE id = $1 AND sender_id = $2 AND type_code = 'TV' AND LOWER(status::text) = 'completed' FOR UPDATE", [request.transaction_id, request.user_id]);

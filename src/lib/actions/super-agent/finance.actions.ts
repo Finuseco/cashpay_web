@@ -354,7 +354,7 @@ export async function processLoanDecision(loanId: number, decision: string, admi
                 `SELECT l.user_id,u.full_name,u.phone,u.email
                  FROM loans l
                  JOIN users u ON u.id=l.user_id
-                 WHERE l.id=$1 AND l.status='pending'
+                 WHERE l.id=$1 AND LOWER(l.status::text)='pending'
                  FOR UPDATE`,
                 [loanId]
             );

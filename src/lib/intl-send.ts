@@ -217,7 +217,7 @@ export async function approveSend(agent: any, id: number, pin: string, trackingN
     s = rows[0];
     if (!s) throw new ClaimError('Demande introuvable ou hors de votre province.', 404);
     if (Number(s.user_id) === Number(agent.id)) throw new ClaimError('Vous ne pouvez pas traiter votre propre envoi.', 403);
-    if (s.status !== 'pending') throw new ClaimError('Cette demande a déjà été traitée.', 409);
+    if (String(s.status).toLowerCase() !== 'pending') throw new ClaimError(`Cette demande n’est plus en attente (statut actuel : ${s.status}).`, 409);
     await conn.query('SELECT user_id FROM wallets WHERE user_id=$1 FOR UPDATE', [agent.id]);
     const credit = await conn.query(
       `UPDATE wallets SET balances = jsonb_set(COALESCE(balances,'{}'::jsonb), ARRAY[$2::text],
@@ -268,7 +268,7 @@ export async function rejectSend(agent: any, id: number, pin: string, reason: st
         WHERE s.id=$4 AND ${sc.sql} FOR UPDATE OF s`, [...sc.values, id]);
     s = rows[0];
     if (!s) throw new ClaimError('Demande introuvable ou hors de votre province.', 404);
-    if (s.status !== 'pending') throw new ClaimError('Cette demande a déjà été traitée.', 409);
+    if (String(s.status).toLowerCase() !== 'pending') throw new ClaimError(`Cette demande n’est plus en attente (statut actuel : ${s.status}).`, 409);
     if (code) why = rejectContent(code, 'send', s.provider).label;
     await conn.query('SELECT user_id FROM wallets WHERE user_id=$1 FOR UPDATE', [s.user_id]);
     const total = Number(s.amount) + Number(s.fee);
