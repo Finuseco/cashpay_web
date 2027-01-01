@@ -10,6 +10,7 @@ import { formatUser, generateReferenceCode, countryToCode } from '../../utils';
 import { createNotification } from '../notification.actions';
 import { logIntervention } from './utils';
 import crypto from 'crypto';
+import { notifyCustomer, isRejectCode, rejectContent, providerName, money as fmtMoney, dateFr } from '@/lib/intl-notify';
 
 const money = (value: any) => Math.max(0, Number.parseFloat(String(value ?? 0)) || 0);
 const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -60,30 +61,134 @@ export async function getCountryInternationalClaims(country: string) {
  */
 export async function approveInternationalClaim(claimId: number, adminId: number, pin: string) {
     const connection = await db.getConnection();
+    let done: any = null;
+    try {
+        await connection.query('BEGIN');
+        const admin = await getSuperAgentContext(adminId, connection);
+        await verifyAdminPin(adminId, pin, connection);
+        const { rows } = await connection.query(`
+            SELECT c.*, u.id AS owner_id, u.full_name AS owner_name, u.id_wallet AS owner_wallet, u.country AS owner_country
+            FROM international_transfer_claims c JOIN users u ON u.id=c.user_id
+            WHERE c.id=$1 FOR UPDATE OF c`, [claimId]);
+        const c = rows[0];
+        if (!c) throw new Error('Réclamation internationale introuvable.');
+        await assertTerritory(adminId, Number(c.owner_id), connection);
+        const current = String(c.status || '').toLowerCase();
+        if (current !== 'pending') throw new Error(`Cette réclamation n’est plus en attente (statut actuel : ${c.status}).`);
+        const processing = await connection.query('SELECT status FROM inter_claim_cases WHERE claim_id=$1', [claimId]);
+        if (processing.rows.length) throw new Error('Dossier déjà pris en charge : utilisez le traitement inter-agent.');
+
+        // Montant crédité : devise de réception choisie par le client (conversion au taux de son pays si besoin).
+        const expCur = String(c.expected_currency || '').toUpperCase();
+        const payCur = String(c.receive_in_currency || expCur).toUpperCase();
+        if (!/^[A-Z]{3,5}$/.test(payCur)) throw new Error('Devise de réception invalide.');
+        let payout = Number(c.expected_amount);
+        if (payCur !== expCur) {
+            const code = countryToCode(c.owner_country) || c.owner_country;
+            const r = await connection.query('SELECT rate FROM exchange_rates WHERE country_code=$1 AND from_currency=$2 AND to_currency=$3 LIMIT 1', [code, expCur, payCur]);
+            const rate = Number(r.rows[0]?.rate);
+            if (!rate || rate <= 0) throw new Error(`Taux de change ${expCur} → ${payCur} indisponible pour ce pays. Ajoutez-le dans « Taux de change ».`);
+            payout = Math.round(payout * rate * 100) / 100;
+        }
+        if (!(payout > 0)) throw new Error('Montant invalide.');
+
+        const credit = await connection.query(
+            `UPDATE wallets SET balances = jsonb_set(COALESCE(balances,'{}'::jsonb), ARRAY[$2::text],
+               to_jsonb(COALESCE((balances->>$2)::numeric,0) + $3::numeric)) WHERE user_id=$1 RETURNING user_id`,
+            [c.owner_id, payCur, payout]);
+        if (!credit.rows.length) throw new Error('Le portefeuille du client est introuvable.');
+
+        const ref = `WU${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        const tx = await connection.query(
+            `INSERT INTO transactions (reference_code, type_code, status, amount, currency, fee, description,
+               sender_id, receiver_id, sender_wallet_id, receiver_wallet_id, metadata)
+             VALUES ($1,'INTL_CLAIM_SETTLEMENT','Completed',$2,$3,0,$4,$5,$6,$7,$8,$9::jsonb) RETURNING id`,
+            [ref, payout, payCur, `Règlement réclamation ${c.provider} #${c.id}`, adminId, c.owner_id, admin.id_wallet || null, c.owner_wallet,
+              JSON.stringify({ claimId: c.id, provider: c.provider, trackingNumber: c.tracking_number, approvedBy: 'admin' })]);
+        await connection.query(
+            `UPDATE international_transfer_claims SET status='approved', settled_amount=$2, settled_currency=$3,
+               settled_by=$4, settled_at=NOW(), settlement_reference=$5 WHERE id=$1`, [c.id, payout, payCur, adminId, ref]);
+        await connection.query("INSERT INTO inter_claim_audit(claim_id,actor_user_id,action,detail) VALUES($1,$2,'ADMIN_APPROVED',$3::jsonb)",
+            [claimId, adminId, JSON.stringify({ amount: payout, currency: payCur, reference: ref, transactionId: tx.rows[0].id })]);
+        await logIntervention(adminId, Number(c.owner_id), 'INTERNATIONAL_CLAIM_APPROVE', `Approbation et crédit de la réclamation internationale #${claimId} : ${payout} ${payCur}`, connection);
+        await connection.query('COMMIT');
+        done = { c, payout, payCur, ref };
+    } catch (error: any) {
+        try { await connection.query('ROLLBACK'); } catch {}
+        return { success: false, error: error?.message || 'Approbation impossible.' };
+    } finally { connection.release(); }
+
+    // Notification (in-app, SMS et e-mail) au déclarant, hors transaction : un échec d'envoi n'annule pas le crédit.
+    try {
+        const { c, payout, payCur, ref } = done;
+        const fmt = `${payout.toLocaleString('fr-FR')} ${payCur}`;
+        const pv = providerName(c.provider);
+        await notifyCustomer(c.owner_id, {
+            subject: `Réclamation ${pv} payée — ${fmt}`,
+            inApp: `Votre réclamation ${c.provider} (n° ${c.tracking_number}) a été approuvée : ${fmt} ont été crédités sur votre compte. Réf. ${ref}.`,
+            sms: `CashPay: reclamation ${pv} approuvee. ${fmt} credites sur votre compte. N° ${c.tracking_number}. Ref ${ref}.`,
+            mail: {
+                title: 'Votre réclamation a été payée', statusLabel: 'Réclamation approuvée', tone: 'success', provider: c.provider,
+                greeting: `Bonjour ${c.owner_name || ''},`.replace(' ,', ','),
+                intro: `Votre réclamation relative à l’envoi ${pv} a été vérifiée et approuvée. Les fonds sont désormais disponibles sur votre compte CashPay.`,
+                rows: [['Service', pv], ['Numéro de suivi (MTCN / référence)', c.tracking_number], ['Pays de l’expéditeur', c.sender_country || ''],
+                    ['Montant déclaré', fmtMoney(Number(c.expected_amount), String(c.expected_currency || ''))], ['Montant crédité', fmt],
+                    ['Référence CashPay', ref], ['Date de règlement', dateFr()], ['Statut', 'Payée']],
+                note: 'Le montant a été ajouté à votre portefeuille et peut être utilisé immédiatement : transfert, paiement, retrait chez un agent ou conversion. Conservez ce message comme preuve de règlement.',
+                origin: c.origin_info,
+            },
+        });
+    } catch (e) { console.error('[claim approve notify]', e); }
+    return { success: true, reference: done.ref, amount: done.payout, currency: done.payCur };
+}
+
+export async function rejectInternationalClaim(claimId: number, adminId: number, pin: string, reason: string) {
+    const connection = await db.getConnection();
+    let done: any = null;
     try {
         await connection.query('BEGIN');
         await getSuperAgentContext(adminId, connection);
         await verifyAdminPin(adminId, pin, connection);
+        const code = isRejectCode(reason) ? reason : null;
+        const legacy = String(reason || '').trim().slice(0, 300);
+        if (!code && legacy.length < 3) throw new Error('Indiquez le motif du rejet.');
         const { rows } = await connection.query(`
-            SELECT c.*, u.id AS user_id, u.country
-            FROM international_transfer_claims c JOIN users u ON u.id=c.user_id
-            WHERE c.id=$1 FOR UPDATE`, [claimId]);
-        if (!rows.length) throw new Error('Réclamation internationale introuvable.');
-        await assertTerritory(adminId, Number(rows[0].user_id), connection);
-        const current = String(rows[0].status || '').toLowerCase();
-        if (current !== 'pending') throw new Error('Seule une réclamation en attente peut être approuvée.');
-        const processing = await connection.query('SELECT status FROM inter_claim_cases WHERE claim_id=$1', [claimId]);
-        if(processing.rows.length)throw new Error('Dossier déjà pris en charge : utilisez le traitement inter-agent.');
-        await connection.query(`UPDATE international_transfer_claims SET status='approved' WHERE id=$1`, [claimId]);
-        await connection.query("INSERT INTO inter_claim_audit(claim_id,actor_user_id,action,detail) VALUES($1,$2,'ADMIN_APPROVED',$3::jsonb)",[claimId,adminId,JSON.stringify({administrativeApproval:true,noWalletCredit:true})]);
-        await connection.query("INSERT INTO notifications(user_id,title,description,type,link,is_read) VALUES($1,'Réclamation approuvée','Votre réclamation a été autorisée pour traitement. Le crédit sera effectué après vérification et règlement par un agent inter.','general','/receive',FALSE)",[rows[0].user_id]);
-        await logIntervention(adminId, Number(rows[0].user_id), 'INTERNATIONAL_CLAIM_APPROVE', `Approbation de la réclamation internationale #${claimId}`, connection);
+            SELECT c.*, u.id AS owner_id, u.full_name AS owner_name FROM international_transfer_claims c JOIN users u ON u.id=c.user_id
+            WHERE c.id=$1 FOR UPDATE OF c`, [claimId]);
+        const c = rows[0];
+        if (!c) throw new Error('Réclamation internationale introuvable.');
+        await assertTerritory(adminId, Number(c.owner_id), connection);
+        if (String(c.status || '').toLowerCase() !== 'pending') throw new Error(`Cette réclamation n’est plus en attente (statut actuel : ${c.status}).`);
+        const processing = await connection.query('SELECT 1 FROM inter_claim_cases WHERE claim_id=$1', [claimId]);
+        if (processing.rows.length) throw new Error('Dossier déjà pris en charge : il ne peut plus être rejeté ici.');
+        const why = code ? rejectContent(code, 'claim', c.provider).label : legacy;
+        await connection.query(`UPDATE international_transfer_claims SET status='rejected', rejection_reason=$2, settled_by=$3, settled_at=NOW() WHERE id=$1`, [claimId, why, adminId]);
+        await connection.query("INSERT INTO inter_claim_audit(claim_id,actor_user_id,action,detail) VALUES($1,$2,'ADMIN_REJECTED',$3::jsonb)", [claimId, adminId, JSON.stringify({ reason: why })]);
+        await logIntervention(adminId, Number(c.owner_id), 'INTERNATIONAL_CLAIM_REJECT', `Rejet de la réclamation internationale #${claimId} : ${why}`, connection);
         await connection.query('COMMIT');
-        return { success: true };
+        done = { c, why, detail: code ? rejectContent(code, 'claim', c.provider).message : `Motif : ${why}.` };
     } catch (error: any) {
-        await connection.query('ROLLBACK');
-        return { success: false, error: error?.message || 'Approbation impossible.' };
+        try { await connection.query('ROLLBACK'); } catch {}
+        return { success: false, error: error?.message || 'Rejet impossible.' };
     } finally { connection.release(); }
+    try {
+        const { c, why, detail } = done;
+        const pv = providerName(c.provider);
+        await notifyCustomer(c.owner_id, {
+            subject: `Réclamation ${pv} rejetée — ${why}`,
+            inApp: `Votre réclamation ${c.provider} (n° ${c.tracking_number}) a été rejetée : ${why}. Vous pouvez la soumettre à nouveau avec les bonnes informations.`,
+            sms: `CashPay: votre reclamation ${pv} (n° ${c.tracking_number}) a ete rejetee: ${why}. Vous pouvez la soumettre de nouveau.`,
+            mail: {
+                title: 'Votre réclamation n’a pas pu être validée', statusLabel: 'Réclamation rejetée', tone: 'danger', provider: c.provider,
+                greeting: `Bonjour ${c.owner_name || ''},`.replace(' ,', ','),
+                intro: `Après vérification, votre réclamation relative à l’envoi ${pv} n’a pas pu être validée.`,
+                rows: [['Motif', why], ['Service', pv], ['Numéro de suivi (MTCN / référence)', c.tracking_number], ['Pays de l’expéditeur', c.sender_country || ''],
+                    ['Montant déclaré', fmtMoney(Number(c.expected_amount), String(c.expected_currency || ''))], ['Date', dateFr()], ['Statut', 'Rejetée']],
+                note: `${detail} Vous pouvez soumettre une nouvelle réclamation une fois les informations corrigées.`,
+            },
+        });
+    } catch (e) { console.error('[claim reject notify]', e); }
+    return { success: true };
 }
 
 export async function getCountryLoans(country: string) {

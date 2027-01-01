@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/actions/user.actions";
 import { db } from "@/lib/db";
-import { approveInternationalClaim } from "@/lib/actions/super-agent/finance.actions";
+import { approveInternationalClaim, rejectInternationalClaim } from "@/lib/actions/super-agent/finance.actions";
 export const dynamic = "force-dynamic";
 async function admin() {
   const user = await getAuthenticatedUser();
@@ -56,15 +56,14 @@ export async function POST(request: Request) {
     if (
       !Number.isSafeInteger(id) ||
       id <= 0 ||
-      body.action !== "approve" ||
+      !["approve", "reject"].includes(body.action) ||
       typeof body.pin !== "string"
     )
       throw Error("Action invalide.");
-    const result = await approveInternationalClaim(
-      id,
-      Number(user.id),
-      body.pin,
-    );
+    const result =
+      body.action === "reject"
+        ? await rejectInternationalClaim(id, Number(user.id), body.pin, String(body.reason || body.providerReference || ""))
+        : await approveInternationalClaim(id, Number(user.id), body.pin);
     return NextResponse.json(result, { status: result.success ? 200 : 400 });
   } catch (e: any) {
     return NextResponse.json(
