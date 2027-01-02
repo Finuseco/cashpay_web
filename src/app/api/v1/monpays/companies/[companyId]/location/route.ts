@@ -11,10 +11,18 @@ export async function POST(request: Request, { params }: { params: { companyId: 
   try {
     const b = await request.json();
     const lat = Number(b.latitude), lng = Number(b.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return NextResponse.json({ success: false, error: 'Position invalide.' }, { status: 400 });
+    const hasPos = b.latitude != null && b.longitude != null && b.latitude !== '' && b.longitude !== '';
+    if (hasPos && (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)) return NextResponse.json({ success: false, error: 'Position invalide.' }, { status: 400 });
     await ensureMonpaysGeo();
-    const { rowCount } = await db.query('UPDATE monpays_companies SET latitude=$1, longitude=$2, city=COALESCE(NULLIF($3,\'\'), city), province=COALESCE(NULLIF($6,\'\'), province), commune=COALESCE(NULLIF($7,\'\'), commune), address=COALESCE(NULLIF($8,\'\'), address), services=COALESCE(NULLIF($9,\'\'), services), opening_hours=COALESCE(NULLIF($10,\'\'), opening_hours) WHERE id=$4 AND owner_user_id=$5',
-      [lat, lng, String(b.city || '').slice(0, 120), params.companyId, user.id, String(b.province || '').slice(0, 120), String(b.commune || '').slice(0, 120), String(b.address || '').slice(0, 300), String(b.services || '').slice(0, 2000), String(b.openingHours || '').slice(0, 200)]);
+    const t = (v: any, n: number) => String(v || '').slice(0, n);
+    const { rowCount } = await db.query(`UPDATE monpays_companies SET
+        latitude=CASE WHEN $1::boolean THEN $2::double precision ELSE latitude END,
+        longitude=CASE WHEN $1::boolean THEN $3::double precision ELSE longitude END,
+        city=COALESCE(NULLIF($4,''), city), province=COALESCE(NULLIF($5,''), province), commune=COALESCE(NULLIF($6,''), commune),
+        address=COALESCE(NULLIF($7,''), address), services=COALESCE(NULLIF($8,''), services), opening_hours=COALESCE(NULLIF($9,''), opening_hours),
+        description=COALESCE(NULLIF($10,''), description)
+        WHERE id=$11 AND owner_user_id=$12`,
+      [hasPos, hasPos ? lat : 0, hasPos ? lng : 0, t(b.city, 120), t(b.province, 120), t(b.commune, 120), t(b.address, 300), t(b.services, 2000), t(b.openingHours, 200), t(b.description, 2000), params.companyId, user.id]);
     if (!rowCount) return NextResponse.json({ success: false, error: 'Page introuvable.' }, { status: 404 });
     return NextResponse.json({ success: true });
   } catch (e) {
