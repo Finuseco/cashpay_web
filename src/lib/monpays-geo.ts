@@ -14,6 +14,10 @@ export function ensureMonpaysGeo(): Promise<void> {
     await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS province VARCHAR(120)`);
     await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS commune VARCHAR(120)`);
     await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS services TEXT`);
+    await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS description TEXT`);
+    await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS reviewed_by INTEGER`);
+    await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ`);
+    await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS review_note VARCHAR(300)`);
     await db.query(`ALTER TABLE monpays_companies ADD COLUMN IF NOT EXISTS opening_hours VARCHAR(200)`);
   })().catch(e => { ready = null; throw e; });
   return ready;
@@ -98,7 +102,7 @@ export async function companyProfile(companyId: number, userId: number | null) {
   } catch {}
   const services = String(c.services || '').split('\n').map((x: string) => x.trim()).filter(Boolean);
   return {
-    id: String(c.id), name: c.company_name, category: c.category, description: c.description, website: c.website, phone: c.phone, email: c.email,
+    id: String(c.id), name: c.company_name, category: c.category, description: c.description, website: c.website_url || c.website, phone: c.phone, email: c.email,
     address: c.address, city: c.city, province: c.province, commune: c.commune, openingHours: c.opening_hours, services,
     logoUrl: abs(c.logo_url), bannerUrl: abs(c.cover_photo_url),
     latitude: c.latitude != null ? Number(c.latitude) : null, longitude: c.longitude != null ? Number(c.longitude) : null,

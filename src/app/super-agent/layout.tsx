@@ -5,7 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import {
     Loader2, Users, ShoppingBag, CreditCard, LayoutDashboard, LogOut, ArrowLeft,
     ArrowRightLeft, LifeBuoy, Globe, Tv, Landmark, Wallet, Coins, Briefcase,
-    ChevronDown, ShieldCheck, History, UserPlus, Menu, PackageSearch, Handshake, PiggyBank, Megaphone, Ticket, Plane, Link2
+    ChevronDown, ShieldCheck, History, UserPlus, Menu, PackageSearch, Handshake, PiggyBank, Megaphone, Ticket, Plane, Link2, MapPin
 } from 'lucide-react';
 
 import { useAlertDialog } from '@/hooks/use-alert-dialog';
@@ -112,6 +112,7 @@ export default function SuperAgentLayout({ children }: { children: React.ReactNo
                 { href: "/super-agent/users", label: "Utilisateurs", icon: Users },
                 { href: "/super-agent/sub-agents", label: "Agents Provinces", icon: UserPlus },
                 { href: "/super-agent/rates", label: "Taux de Change", icon: ArrowRightLeft },
+                { href: "/super-agent/monpays", label: "MonPays : validations", icon: MapPin },
             ]
         }
     ];
