@@ -6,9 +6,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Loader2, Check, X, Ban, Store, Car, MapPin, Plus } from 'lucide-react';
+import { Loader2, Check, X, Ban, Store, Car, MapPin, Plus, Wifi } from 'lucide-react';
 
-type Tab = 'companies' | 'drivers' | 'points';
+type Tab = 'companies' | 'drivers' | 'points' | 'wifi';
 const STATUS: Record<string, { label: string; cls: string }> = {
   pending: { label: 'À traiter', cls: 'bg-amber-100 text-amber-800' },
   verified: { label: 'Validée', cls: 'bg-emerald-100 text-emerald-800' },
@@ -23,7 +23,7 @@ const badge = (s: string) => { const x = STATUS[String(s || '').toLowerCase()] |
 /** Validation MonPays : entreprises, chauffeurs de taxi et points CashPay de la juridiction. */
 export default function SuperAgentMonPays() {
   const [tab, setTab] = useState<Tab>('companies');
-  const [data, setData] = useState<{ companies: any[]; drivers: any[]; points: any[] }>({ companies: [], drivers: [], points: [] });
+  const [data, setData] = useState<{ companies: any[]; drivers: any[]; points: any[]; hotspots: any[] }>({ companies: [], drivers: [], points: [], hotspots: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -38,7 +38,7 @@ export default function SuperAgentMonPays() {
       const r = await fetch('/api/v1/management/monpays', { cache: 'no-store' });
       const j = await r.json();
       if (!r.ok || !j.success) throw new Error(j.error || 'Chargement impossible.');
-      setData({ companies: j.companies || [], drivers: j.drivers || [], points: j.points || [] });
+      setData({ companies: j.companies || [], drivers: j.drivers || [], points: j.points || [], hotspots: j.hotspots || [] });
     } catch (e: any) { setError(e.message || 'Chargement impossible.'); }
     finally { setLoading(false); }
   }, []);
@@ -55,7 +55,7 @@ export default function SuperAgentMonPays() {
     finally { setBusy(''); }
   };
 
-  const Actions = ({ kind, id, status }: { kind: 'company' | 'driver'; id: number; status: string }) => {
+  const Actions = ({ kind, id, status }: { kind: 'company' | 'driver' | 'hotspot'; id: number; status: string }) => {
     const k = `${kind}${id}`;
     const ok = status === 'verified' || status === 'approved';
     return (
@@ -74,6 +74,7 @@ export default function SuperAgentMonPays() {
     { key: 'companies', label: 'Entreprises', icon: Store, n: data.companies.filter(c => c.status === 'pending').length },
     { key: 'drivers', label: 'Chauffeurs taxi', icon: Car, n: data.drivers.filter(c => c.status === 'pending').length },
     { key: 'points', label: 'Points CashPay', icon: MapPin, n: 0 },
+    { key: 'wifi', label: 'Réseaux Wi-Fi', icon: Wifi, n: data.hotspots.filter(c => c.status === 'pending').length },
   ];
 
   return (
@@ -137,6 +138,22 @@ export default function SuperAgentMonPays() {
               </CardContent></Card>
             ))}
           </div>
+        </div>
+      )}
+
+      {tab === 'wifi' && (
+        <div className="grid gap-3">
+          {!loading && data.hotspots.length === 0 && <p className="text-sm text-muted-foreground">Aucun réseau Wi-Fi.</p>}
+          {data.hotspots.map(h => (
+            <Card key={h.id}><CardContent className="p-4 flex flex-wrap gap-4 justify-between">
+              <div className="space-y-1 min-w-[240px]">
+                <div className="flex items-center gap-2"><span className="font-semibold">{h.name}</span>{badge(h.status)}{h.router_last_seen && Date.now() - new Date(h.router_last_seen).getTime() < 180000 ? <Badge className="bg-sky-100 text-sky-800">Routeur connecté</Badge> : <Badge variant="outline">Routeur non connecté</Badge>}</div>
+                <div className="text-sm">{[h.address, h.commune, h.province].filter(Boolean).join(', ') || 'Adresse non renseignée'}</div>
+                <div className="text-xs text-muted-foreground">Wi-Fi : {h.ssid || '—'} · Propriétaire : {h.owner_name || '—'} {h.owner_phone ? `· ${h.owner_phone}` : ''}</div>
+              </div>
+              <Actions kind="hotspot" id={h.id} status={h.status === 'active' ? 'approved' : h.status} />
+            </CardContent></Card>
+          ))}
         </div>
       )}
 

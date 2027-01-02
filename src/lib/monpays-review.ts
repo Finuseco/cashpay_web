@@ -3,6 +3,7 @@ import { countryToCode } from '@/lib/utils';
 import { requireSuperAgent, countryIdentity } from '@/lib/super-agent-access';
 import { ensureMonpaysGeo } from '@/lib/monpays-geo';
 import { ensureMonpaysNetwork, savePoint } from '@/lib/monpays-network';
+import { listHotspotsForReview, setHotspotStatus, ensureWifi } from '@/lib/wifi-hotspots';
 
 /** Validation MonPays (entreprises, chauffeurs, points) par l'administration et les super agents de chaque pays. */
 async function scope(country?: string) {
@@ -20,7 +21,8 @@ export async function reviewOverview(country?: string) {
   const drivers = (await db.query(`SELECT d.user_id, d.country_code, d.full_name, d.phone, d.vehicle_model, d.vehicle_color, d.plate, d.license_number, d.id_number, d.status, d.reject_reason, d.is_online, d.rides_count, d.created_at
     FROM taxi_drivers d ORDER BY (d.status='pending') DESC, d.created_at DESC LIMIT 400`)).rows.filter((r: any) => inScope(code, r.country_code));
   const points = (await db.query(`SELECT id, kind, name, country_code, province, commune, city, address, phone, opening_hours, latitude, longitude, status FROM cashpay_points ORDER BY created_at DESC LIMIT 400`)).rows.filter((r: any) => inScope(code, r.country_code));
-  return { companies, drivers, points };
+  const hotspots = (await listHotspotsForReview()).filter((r: any) => inScope(code, r.country_code));
+  return { companies, drivers, points, hotspots };
 }
 
 export async function reviewCompany(companyId: number, decision: 'approve' | 'reject' | 'suspend', note?: string) {
@@ -81,3 +83,12 @@ export async function savePointStaff(b: any) {
   return savePoint(actor.id, { ...b, country: countryCode, countryCode });
 }
 export { countryIdentity };
+
+export async function reviewHotspot(id: number, decision: 'approve' | 'reject' | 'suspend') {
+  await ensureWifi();
+  const { actor, code } = await scope();
+  const h = (await db.query('SELECT country_code FROM wifi_hotspots WHERE id=$1', [id])).rows[0];
+  if (!h) return { success: false, error: 'Réseau introuvable.' };
+  if (actor.role !== 'Admin' && !inScope(code, h.country_code)) return { success: false, error: 'Réseau hors de votre pays.' };
+  return setHotspotStatus(id, decision === 'approve' ? 'active' : decision === 'reject' ? 'rejected' : 'suspended');
+}

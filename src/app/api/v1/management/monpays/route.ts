@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/actions/user.actions';
-import { addDriverStaff, reviewCompany, reviewDriverStaff, reviewOverview, savePointStaff } from '@/lib/monpays-review';
+import { addDriverStaff, reviewCompany, reviewDriverStaff, reviewHotspot, reviewOverview, savePointStaff } from '@/lib/monpays-review';
 export const dynamic = 'force-dynamic';
 
 const deny = (status: number, error: string) => NextResponse.json({ success: false, error }, { status });
@@ -23,6 +23,7 @@ export async function POST(request: Request) {
     let r: any;
     if (b.action === 'company' && decision) r = await reviewCompany(Number(b.id), decision, b.reason);
     else if (b.action === 'driver' && decision) r = await reviewDriverStaff(Number(b.id), decision, b.reason);
+    else if (b.action === 'hotspot' && decision) r = await reviewHotspot(Number(b.id), decision);
     else if (b.action === 'addDriver') r = await addDriverStaff(b);
     else if (b.action === 'point') r = await savePointStaff(b);
     else return deny(400, 'Action inconnue.');
